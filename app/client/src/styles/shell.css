@@ -1,0 +1,85 @@
+/* The frame: rail | top bar + view | coach dock. Values come from tokens.css.
+   Follows the "shell" block of the final app.css; the app's .main holds the top bar and the views. */
+.app { display: grid; grid-template-columns: var(--rail-w) minmax(0, 1fr) auto; grid-template-rows: var(--topbar-h) minmax(0, 1fr); height: 100vh; overflow: hidden; }
+
+/* navigation rail */
+.rail { grid-area: 1 / 1 / 3 / 2; display: flex; flex-direction: column; align-items: center; gap: 2px; padding: 10px 0 8px; }
+.rail-brand { display: grid; place-items: center; height: 36px; margin-bottom: 8px; }
+.mark { width: 30px; height: 30px; }
+.mark-bar, .mark-out { fill: var(--accent); }
+.mark-in { fill: var(--heat-3); }
+.rail-item { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4px; width: 60px; height: 54px; border-radius: var(--r-panel); color: var(--text-3); font-size: var(--fs-meta); font-weight: 500; text-align: center; transition: background var(--t-fast), color var(--t-fast); }
+.rail-item .lucide { width: 19px; height: 19px; }
+.rail-item:hover { color: var(--text); background: var(--surface); }
+.rail-item[aria-current="page"] { color: var(--text); background: var(--raised); }
+.rail-space { flex: 1; }
+
+/* main column: the top bar, then the active view */
+.main { grid-area: 1 / 2 / 3 / 3; display: flex; flex-direction: column; min-width: 0; min-height: 0; }
+.topbar { height: var(--topbar-h); flex: none; display: flex; align-items: center; gap: 10px; padding: 0 12px 0 4px; min-width: 0; container: topbar / inline-size; }
+.topbar-title { font-size: var(--fs-title); font-weight: 600; letter-spacing: -0.01em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+.topbar:has(.vh-slot:not([hidden]) .topbar-title) .vh-default { display: none; }
+.vh-slot { display: contents; }
+.topbar-meta, .topbar-actions { display: flex; align-items: center; gap: 6px; min-width: 0; }
+.topbar-actions { margin-left: auto; }
+/* the timer keeps one place in the top bar on every view, always last; off Practice it names the open problem and leads back to it */
+.timer { display: flex; align-items: center; gap: 6px; height: var(--control-h); padding: 0 10px; margin-left: auto; border-radius: var(--r-control); background: var(--surface); border: 1px solid var(--line); color: var(--text); font-weight: 500; white-space: nowrap; flex: none; }
+.topbar:has(.vh-slot:not([hidden]) .topbar-actions) .timer { margin-left: 0; }
+.timer .lucide { color: var(--text-3); }
+a.timer:hover { background: var(--raised); }
+.timer-name { max-width: 150px; overflow: hidden; text-overflow: ellipsis; color: var(--text-2); }
+.timer.is-empty { border-style: dashed; background: transparent; }
+.stamp { display: inline-flex; align-items: center; gap: 5px; color: var(--text-3); font-size: var(--fs-label); white-space: nowrap; }
+.stamp .lucide { width: 13px; height: 13px; }
+@container topbar (max-width: 760px) { .topbar .btn-label, .timer-name { display: none; } }
+
+.views { flex: 1; min-height: 0; display: flex; }
+.view { flex: 1; min-width: 0; min-height: 0; overflow: auto; padding: 0 12px 12px 0; container: view / inline-size; scrollbar-width: thin; scrollbar-color: var(--line-strong) transparent; }
+.view.is-loading { padding-top: 4px; }
+
+/* toasts sit at the bottom centre of the view area */
+.app > .toasts { grid-area: 2 / 2; align-self: end; justify-self: center; margin-bottom: 18px; }
+
+/* coach dock: open, or collapsed to a rail that never disappears */
+.dock { grid-area: 1 / 3 / 3 / 4; position: relative; display: flex; flex-direction: column; width: var(--dock-w); background: var(--surface); border-left: 1px solid var(--line); min-height: 0; }
+/* the same limit as dockMax() in layout.ts, applied live while the window shrinks */
+.dock.is-open { min-width: var(--dock-min); max-width: max(var(--dock-min), calc(100vw - var(--rail-w) - var(--main-min))); }
+.dock > .divider { position: absolute; z-index: 2; left: -5px; top: 0; bottom: 0; width: 10px; }
+/* the coach has the window: the main view is closed (still mounted), the dock runs from the rail to the right edge.
+   Its divider stays at its left edge, so dragging it right brings the main view back. */
+.app.is-coach-full > .main { display: none; }
+.app.is-coach-full > .dock.is-open { grid-column: 2 / 4; width: auto; max-width: none; }
+.dock-head { display: flex; align-items: center; gap: 8px; height: var(--topbar-h); padding: 0 8px 0 14px; flex: none; min-width: 0; }
+.dock-head > .lucide { color: var(--text-2); }
+.dock-name { font-size: var(--fs-title); font-weight: 600; }
+.dock-head .pill { display: inline-flex; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.dock-head-actions { display: flex; gap: 2px; margin-left: auto; }
+.dock-actions { display: grid; grid-template-columns: 1fr 1fr 1.5fr; gap: 6px; padding: 0 12px 10px; flex: none; max-width: 804px; } /* in a very wide dock the three buttons keep a button's size */
+.dock-actions .btn { justify-content: center; }
+.dock-actions .pop-wrap, .dock-actions .pop-wrap > .btn { width: 100%; }
+.dock-foot { margin-top: auto; display: flex; align-items: center; gap: 8px; height: 40px; padding: 0 14px; color: var(--text-2); font-size: var(--fs-label); flex: none; }
+.dock-off { margin: 0 12px; border: 1px solid var(--line); border-radius: var(--r-control); }
+.dock-off .block-error { flex-wrap: wrap; }
+.dock.is-collapsed { width: var(--dock-rail-w); align-items: center; gap: 6px; padding: 9px 0; }
+.dock-tab { display: flex; flex-direction: column; align-items: center; gap: 8px; padding: 10px 0; width: 30px; border-radius: var(--r-control); background: var(--raised); border: 1px solid var(--line); font-weight: 600; font-size: var(--fs-label); }
+.dock-tab span { writing-mode: vertical-rl; }
+.dock-tab .lucide { width: 13px; height: 13px; }
+.dock-tab:hover { background: var(--hover); }
+.dock-rail-sep { width: 20px; height: 1px; background: var(--line); margin: 4px 0; }
+.dock.is-collapsed .pop-wrap > .popover { top: 0; right: calc(100% + 8px); left: auto; }
+
+/* the coach terminal: xterm.js mounts inside .term-host and owns its inside (.xterm) */
+.term-host { flex: 1; min-height: 0; margin: 0 12px; padding: 12px 6px 6px 14px; background: var(--term-bg); border: 1px solid var(--line); border-radius: var(--r-control); overflow: hidden; }
+.term-host .xterm { height: 100%; }
+.term-host .xterm-viewport { scrollbar-width: thin; scrollbar-color: var(--line-strong) transparent; }
+
+/* the New problem popover (from the dock's button, Ctrl+N) */
+.newp { display: grid; gap: 12px; width: 364px; max-width: 100%; }
+.newp .pick { max-height: 180px; overflow: auto; }
+.newp .chip-pick .cell-mini { font-style: normal; }
+.dock-panel { flex: 1; display: flex; flex-direction: column; min-height: 0; }
+
+/* Settings dialog: the auto-review switch, then every shortcut */
+.keys-list { display: grid; gap: 2px; margin: 0; }
+.keys-list > div { display: flex; align-items: center; justify-content: space-between; gap: 12px; height: 26px; color: var(--text-2); }
+.keys-list dd { display: flex; gap: 3px; margin: 0; }

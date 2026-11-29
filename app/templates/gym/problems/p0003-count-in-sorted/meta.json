@@ -1,0 +1,18 @@
+{
+  "id": "p0003-count-in-sorted",
+  "title": "Count in Sorted",
+  "topics": [
+    "binary-search"
+  ],
+  "level": 2,
+  "timeLimitMs": 1000,
+  "memoryLimitMb": 256,
+  "checker": "tokens",
+  "targets": [
+    "edge-case-missed",
+    "off-by-one"
+  ],
+  "why": "Same idea as first and last, used to count.",
+  "createdAt": "2026-11-20T10:52:07+05:30",
+  "status": "draft"
+}

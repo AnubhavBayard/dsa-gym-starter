@@ -1,0 +1,116 @@
+/* Design tokens: every colour, font, size, radius and spacing the app uses lives here.
+   Final design (DESIGN.md). The block from the top to "shell sizes (app)" is the final tokens.css verbatim. */
+/* DSA Gym design tokens. Custom properties only: no selectors besides :root.
+   Colour has fixed meanings (see DESIGN.md section 2):
+   blue ramp = progress (mastery, activity, levels solved)   rose ramp = mistakes per week
+   green = accepted / fixed   red = wrong   amber = time (time limit, stale, point cost)   chalk = the one accent */
+:root {
+  /* neutral base: true neutral darks, no navy, no slate */
+  --ground: #0d0d0e;        /* window, rail, gutters */
+  --surface: #151516;       /* panels; every ramp is validated against this */
+  --raised: #1c1c1e;        /* controls, nested blocks, chips */
+  --hover: #232326;         /* hovered rows and controls */
+  --line: #2a2a2d;          /* structural 1px lines */
+  --line-strong: #3d3d42;   /* outlines of things you can press */
+  --text: #f1efea;          /* 15.9:1 on surface */
+  --text-2: #b9b7b1;        /* 9.1:1 secondary */
+  --text-3: #96948f;        /* 6.0:1 meta, never smaller than 11px */
+
+  /* the one accent: chalk. Primary action, selection ring, focus ring. Never a data value. */
+  --accent: #f4f1ea;
+  --on-accent: #0b0c0e;
+
+  /* progress ramp (sequential, one hue, dark to bright). validate_palette.js --ordinal: all pass */
+  --heat-0: #202023;        /* practised, value 0 / empty day: a ghost cell */
+  --heat-1: #265085;
+  --heat-2: #2d6fbe;
+  --heat-3: #4092e7;
+  --heat-4: #6ab7fe;
+  --heat-5: #b0dafe;
+  /* mistakes ramp (sequential, rose: its own hue, not the wrong-answer red). All pass */
+  --miss-1: #7c3253;
+  --miss-2: #b14576;
+  --miss-3: #e2629a;
+  --miss-4: #f6a0c1;
+  /* ink on ramp cells: light on steps 1-2, dark from step 3 (every pair is 5.0:1 or more) */
+  --on-dark: #ffffff;
+  --on-bright: #0b0c0e;
+  --hatch: #2e2e32;         /* never practised: diagonal hatch on --surface */
+
+  /* wells and floating layers */
+  --code-bg: #0e0e0f;       /* editor, code blocks, test io, the notes canvas */
+  --term-bg: #09090a;       /* the coach terminal */
+  --term-ink: #d4d2cc;
+  --float: #222225;         /* tooltip, toast, popover, dialog: one fill */
+  --accent-hover: #ffffff;
+  --key: rgba(255, 255, 255, 0.09);       /* keycap fill */
+  --key-on-accent: rgba(0, 0, 0, 0.14);
+  /* syntax tint (code only, never UI) */
+  --tk-kw: #86b7f5;  --tk-type: #9fd3c3;  --tk-num: #e9c07c;  --tk-str: #c5d99a;  --tk-pre: #c3b1e0;
+
+  /* reserved status colours: only on a verdict or a status, always with an icon and a word */
+  --ac: #52d88c;   --ac-bg: #1e3027;    /* accepted, fixed */
+  --wa: #ff7455;   --wa-bg: #36221f;    /* wrong answer, active mistake */
+  --tle: #f1bf4e;  --tle-bg: #342d1e;   /* time limit; also "stale" and warnings: amber means time */
+  --re: #d592f2;   --re-bg: #302735;    /* runtime error */
+  --ce: #2fae9d;   --ce-bg: #192a29;    /* compile error */
+
+  /* type */
+  --font: "Archivo Variable", "Archivo", system-ui, sans-serif;
+  --mono: "JetBrains Mono Variable", "JetBrains Mono", ui-monospace, monospace;
+  --fs-meta: 11px;    /* floor: nothing smaller */
+  --fs-label: 12px;
+  --fs-body: 13px;
+  --fs-emph: 14px;    /* card text, dialog heads, large buttons */
+  --fs-title: 15px;   /* view title, small figures */
+  --fs-object: 18px;  /* the name of the open thing, tile numbers */
+  --fs-figure: 24px;  /* headline figures */
+  --fs-code: 12.5px;
+
+  /* shape and space (4px base) */
+  --r-panel: 8px;
+  --r-control: 6px;
+  --r-chip: 5px;
+  --r-cell: 3px;
+  --r-bar: 2px;       /* meters and bars under 8px tall */
+  --r-pill: 999px;    /* pills, round chips, switches */
+  --gap: 12px;
+  --pad: 16px;
+  --control-h: 30px;
+  --row-h: 36px;
+
+  /* shell */
+  --rail-w: 72px;
+  --topbar-h: 48px;
+  --dock-w: clamp(360px, 29vw, 440px);
+  --dock-rail-w: 44px;
+
+  /* floating layers only */
+  --shadow-float: 0 12px 32px rgba(0, 0, 0, 0.5);
+  --scrim: rgba(8, 8, 9, 0.62);
+
+  /* motion */
+  --ease: cubic-bezier(0.2, 0.7, 0.2, 1);
+  --t-fast: 120ms;
+  --t-med: 220ms;
+
+  /* shell sizes (app): the limits shell/layout.ts reads */
+  --dock-min: 360px;   /* = DOCK.min in shell/layout.ts; the design's clamp minimum */
+  --main-min: 648px;   /* the main view never gets narrower than this because of the dock (Practice: 240 + 8 + 400) */
+  --divider-w: 8px;
+  --term-fs: 12.5px;   /* xterm font size, the same as --fs-code */
+  color-scheme: dark;
+
+  /* legacy names used by the pages written before the redo; removed once every page is rebuilt */
+  --bg: var(--ground); --panel: var(--surface); --well: var(--code-bg); --raise: var(--raised); --raise-hover: var(--hover);
+  --line-2: var(--line-strong); --ink: var(--text); --ink-2: var(--text-2); --ink-3: var(--text-3); --ink-on: var(--on-accent);
+  --ok: var(--ac); --wrong: var(--wa); --ok-bg: var(--ac-bg); --warn-bg: var(--tle-bg); --warn-bg-2: var(--tle-bg);
+  --editor-bg: var(--code-bg); --term-fg: var(--term-ink);
+  --fs-xs: var(--fs-meta); --fs-sm: var(--fs-label); --fs: var(--fs-body); --fs-md: var(--fs-emph); --fs-lg: var(--fs-title); --fs-xl: var(--fs-object); --fs-2xl: var(--fs-figure);
+  --fw-medium: 500; --fw-bold: 600;
+  --r-xs: var(--r-bar); --r-sm: var(--r-cell); --r-ctl: var(--r-control); --r-group: var(--r-panel); --r-item: var(--r-panel);
+  --s-px: 1px; --s-0: 2px; --s-0h: 3px; --s-1: 4px; --s-1h: 6px; --s-2: 8px; --s-2h: 10px; --s-3: 12px; --s-3h: 14px;
+  --s-4: 16px; --s-4h: 18px; --s-5: 24px; --s-6: 32px; --s-7: 40px;
+  --ctl-h: var(--control-h); --ctl-h-sm: 26px; --vh-h: var(--topbar-h);
+  --panel2: var(--well); --muted: var(--ink-3); --accent-ink: var(--on-accent); --warn: var(--tle); --bad: var(--wrong); --info: var(--heat-4);
+}

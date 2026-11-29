@@ -1,0 +1,349 @@
+// The local judge: compile, run under limits, compare. Deterministic; never talks to Claude.
+import { spawn, spawnSync, execFileSync } from 'node:child_process';
+import crypto from 'node:crypto';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { loadConfig, listTests, loadMeta, Verdict, Meta, TestCase } from './store';
+
+// All language settings live here so another language can be added without a redesign.
+export const LANG = {
+  id: 'cpp',
+  source: 'main.cpp',
+  compiler: () => loadConfig().paths.gpp || 'g++',
+  release: ['-std=c++17', '-O2', '-Wall', '-Wextra', '-Wshadow'],
+  sanitize: ['-std=c++17', '-O1', '-g', '-fsanitize=address,undefined', '-fno-omit-frame-pointer'],
+  pchHeader: 'bits/stdc++.h',
+};
+
+const CACHE = path.join(process.env.XDG_CACHE_HOME || path.join(os.homedir(), '.cache'), 'dsa-gym');
+const ENV = { ...process.env, LC_ALL: 'C', LANG: 'C' }; // plain ASCII quotes in compiler messages
+
+export interface Diagnostic {
+  line: number;
+  col: number;
+  severity: 'warning' | 'error';
+  message: string;
+  text: string; // "main.cpp:25:23: warning: …"
+}
+
+export interface CompileResult {
+  ok: boolean;
+  bin: string;
+  diagnostics: Diagnostic[];
+  stderr: string;
+  cached: boolean;
+  ms: number;
+}
+
+const sha = (s: string) => crypto.createHash('sha256').update(s).digest('hex').slice(0, 24);
+
+let compilerId: string | null = null;
+function compilerVersion(): string {
+  if (compilerId === null) {
+    compilerId = execFileSync(LANG.compiler(), ['--version'], { encoding: 'utf8' }).split('\n')[0];
+  }
+  return compilerId;
+}
+
+/** Precompile bits/stdc++.h once with the exact release flags; returns the include dir, or null. */
+function pchDir(): string | null {
+  const dir = path.join(CACHE, 'pch-' + sha(compilerVersion() + LANG.release.join(' ')));
+  const gch = path.join(dir, LANG.pchHeader + '.gch');
+  if (fs.existsSync(gch)) return dir;
+  try {
+    fs.mkdirSync(path.dirname(gch), { recursive: true });
+    const probe = spawnSync(LANG.compiler(), ['-std=c++17', '-x', 'c++', '-H', '-fsyntax-only', '-'], {
+      input: `#include <${LANG.pchHeader}>\n`,
+      encoding: 'utf8',
+      env: ENV,
+    });
+    const header = /^\. (\S*bits\/stdc\+\+\.h)$/m.exec(probe.stderr)?.[1];
+    if (!header) return null;
+    const tmp = `${gch}.${process.pid}.tmp`;
+    const r = spawnSync(LANG.compiler(), [...LANG.release, '-x', 'c++-header', header, '-o', tmp], { env: ENV });
+    if (r.status !== 0) return null;
+    fs.renameSync(tmp, gch);
+    return dir;
+  } catch {
+    return null; // slower compiles, same results
+  }
+}
+
+function parseDiagnostics(stderr: string): Diagnostic[] {
+  const out: Diagnostic[] = [];
+  const re = new RegExp(`^${LANG.source.replace('.', '\\.')}:(\\d+):(\\d+): (warning|error|fatal error): (.*)$`);
+  for (const text of stderr.split('\n')) {
+    const m = re.exec(text);
+    if (m) {
+      out.push({
+        line: Number(m[1]),
+        col: Number(m[2]),
+        severity: m[3] === 'warning' ? 'warning' : 'error',
+        message: m[4],
+        text,
+      });
+    }
+  }
+  return out;
+}
+
+/** Compile `code`. Results are cached by a hash of the code, so Submit right after Run is instant. */
+export function compile(code: string, mode: 'release' | 'sanitize' = 'release'): CompileResult {
+  const t0 = Date.now();
+  const flags = LANG[mode];
+  const dir = path.join(CACHE, 'bin', sha([compilerVersion(), mode, flags.join(' '), code].join('\0')));
+  const bin = path.join(dir, 'main');
+  const resultFile = path.join(dir, 'result.json');
+  if (fs.existsSync(resultFile)) {
+    const saved = JSON.parse(fs.readFileSync(resultFile, 'utf8'));
+    return { ...saved, bin, cached: true, ms: Date.now() - t0 };
+  }
+  fs.mkdirSync(dir, { recursive: true });
+  fs.writeFileSync(path.join(dir, LANG.source), code);
+  const args = [...flags];
+  if (mode === 'release') {
+    const pch = pchDir();
+    if (pch) args.push('-I', pch);
+  } else {
+    args.push(`-ffile-prefix-map=${dir}=.`);
+  }
+  args.push(LANG.source, '-o', 'main');
+  const r = spawnSync(LANG.compiler(), args, { cwd: dir, encoding: 'utf8', env: ENV, timeout: 60000 });
+  const stderr = r.stderr || String(r.error || '');
+  const saved = { ok: r.status === 0, diagnostics: parseDiagnostics(stderr), stderr };
+  fs.writeFileSync(resultFile, JSON.stringify(saved));
+  return { ...saved, bin, cached: false, ms: Date.now() - t0 };
+}
+
+// ---- running ---------------------------------------------------------------
+
+export interface RunResult {
+  status: 'ok' | 'tle' | 're' | 'ole';
+  stdout: string;
+  stderr: string;
+  timeMs: number;
+  exitCode: number | null;
+  signal: string | null;
+}
+
+export interface Limits {
+  timeLimitMs: number;
+  memoryLimitMb: number | null; // null: no address-space limit (sanitizer builds)
+  outputLimitBytes: number;
+}
+
+let bwrapOk: boolean | null = null;
+function haveBwrap(): boolean {
+  if (bwrapOk === null) {
+    const r = spawnSync('bwrap', ['--ro-bind', '/', '/', '--unshare-net', '--die-with-parent', 'true']);
+    bwrapOk = r.status === 0;
+  }
+  return bwrapOk;
+}
+
+/** Run a binary in a fresh temp dir with stdin from `input`, under time, memory and output limits. */
+export function runBinary(bin: string, input: string | Buffer, limits: Limits): Promise<RunResult> {
+  const work = fs.mkdtempSync(path.join(os.tmpdir(), 'gym-run-'));
+  const cmd: string[] = [];
+  if (haveBwrap()) {
+    // No network, read-only filesystem except the temp dir.
+    cmd.push('bwrap', '--ro-bind', '/', '/', '--bind', work, work, '--chdir', work, '--unshare-net', '--die-with-parent', '--');
+  }
+  if (limits.memoryLimitMb) cmd.push('prlimit', `--as=${limits.memoryLimitMb * 1024 * 1024}`, '--');
+  cmd.push(bin);
+
+  return new Promise((resolve) => {
+    const t0 = process.hrtime.bigint();
+    const child = spawn(cmd[0], cmd.slice(1), { cwd: work, detached: true, stdio: ['pipe', 'pipe', 'pipe'] });
+    const out: Buffer[] = [];
+    const err: Buffer[] = [];
+    let outBytes = 0;
+    let errBytes = 0;
+    let killedFor: 'tle' | 'ole' | null = null;
+    const killGroup = (why: 'tle' | 'ole') => {
+      if (killedFor) return;
+      killedFor = why;
+      try {
+        process.kill(-child.pid!, 'SIGKILL'); // the whole process group
+      } catch {
+        /* already gone */
+      }
+    };
+    const timer = setTimeout(() => killGroup('tle'), limits.timeLimitMs);
+    child.stdout.on('data', (d: Buffer) => {
+      outBytes += d.length;
+      if (outBytes > limits.outputLimitBytes) killGroup('ole');
+      else out.push(d);
+    });
+    child.stderr.on('data', (d: Buffer) => {
+      errBytes += d.length;
+      if (errBytes <= 256 * 1024) err.push(d);
+    });
+    child.stdin.on('error', () => {}); // program exited without reading its input
+    child.stdin.end(input);
+    child.on('error', (e) => {
+      clearTimeout(timer);
+      fs.rmSync(work, { recursive: true, force: true });
+      resolve({ status: 're', stdout: '', stderr: String(e), timeMs: 0, exitCode: null, signal: null });
+    });
+    child.on('close', (code, signal) => {
+      clearTimeout(timer);
+      const timeMs = Number((process.hrtime.bigint() - t0) / 1000000n);
+      fs.rmSync(work, { recursive: true, force: true });
+      // bwrap reports a signalled child as exit code 128 + signal number
+      let sig: string | null = signal;
+      if (!sig && code !== null && code > 128) {
+        sig = Object.entries(os.constants.signals).find(([, n]) => n === code - 128)?.[0] ?? null;
+      }
+      const status = killedFor ?? (code === 0 ? 'ok' : 're');
+      resolve({
+        status,
+        stdout: Buffer.concat(out).toString('utf8'),
+        stderr: Buffer.concat(err).toString('utf8'),
+        timeMs,
+        exitCode: code,
+        signal: killedFor ? null : sig,
+      });
+    });
+  });
+}
+
+// ---- comparing -------------------------------------------------------------
+
+export function outputsMatch(expected: string, got: string, checker: 'tokens' | 'lines' = 'tokens'): boolean {
+  if (checker === 'lines') {
+    const norm = (s: string) => s.replace(/[ \t\r]+$/gm, '').replace(/\n+$/, '');
+    return norm(expected) === norm(got);
+  }
+  const a = expected.split(/\s+/).filter(Boolean);
+  const b = got.split(/\s+/).filter(Boolean);
+  return a.length === b.length && a.every((t, i) => t === b[i]);
+}
+
+// ---- judging a problem -----------------------------------------------------
+
+export interface TestResult {
+  name: string;
+  sample: boolean;
+  status: 'pass' | 'wa' | 'tle' | 're' | 'skipped';
+  timeMs: number;
+  detail?: string; // signal name, exit code, or "output limit exceeded"
+  got?: string;
+  stderr?: string;
+}
+
+export interface JudgeResult {
+  verdict: Verdict;
+  compiled: boolean;
+  diagnostics: Diagnostic[];
+  compileOutput: string;
+  compileMs: number;
+  tests: TestResult[];
+  passed: number;
+  total: number;
+  firstFail: string | null;
+  maxTimeMs: number;
+  sanitizer?: string; // first sanitizer report for the first RE
+}
+
+const clip = (s: string, n = 20000) => (s.length > n ? s.slice(0, n) + '\n…(truncated)' : s);
+
+function describeCrash(r: RunResult): string {
+  if (r.status === 'ole') return 'output limit exceeded';
+  if (r.signal) return r.signal;
+  return `exit code ${r.exitCode}`;
+}
+
+function limitsFor(meta: Pick<Meta, 'timeLimitMs' | 'memoryLimitMb'>): Limits {
+  const c = loadConfig().limits;
+  return {
+    timeLimitMs: meta.timeLimitMs || c.timeLimitMs,
+    memoryLimitMb: meta.memoryLimitMb || c.memoryLimitMb,
+    outputLimitBytes: c.outputLimitBytes,
+  };
+}
+
+export async function runOneTest(bin: string, input: string, expected: string | null, meta: Meta, name: string, sample: boolean): Promise<TestResult> {
+  const r = await runBinary(bin, input, limitsFor(meta));
+  const base = { name, sample, timeMs: r.timeMs, got: clip(r.stdout), stderr: clip(r.stderr, 4000) };
+  if (r.status === 'tle') return { ...base, status: 'tle' };
+  if (r.status !== 'ok') return { ...base, status: 're', detail: describeCrash(r) };
+  if (expected !== null && !outputsMatch(expected, r.stdout, meta.checker)) return { ...base, status: 'wa' };
+  return { ...base, status: 'pass' };
+}
+
+/** Re-run a crashing test on a sanitizer build and return the first report (it names the line). */
+export async function sanitizerReport(code: string, input: string): Promise<string | undefined> {
+  const c = compile(code, 'sanitize');
+  if (!c.ok) return undefined;
+  // No address-space limit here: ASan cannot start under one.
+  const r = await runBinary(c.bin, input, { timeLimitMs: 10000, memoryLimitMb: null, outputLimitBytes: 1024 * 1024 });
+  const lines = r.stderr.split('\n');
+  const start = lines.findIndex((l) => /runtime error:|ERROR: AddressSanitizer|ERROR: LeakSanitizer/.test(l));
+  if (start < 0) return undefined;
+  const keep: string[] = [lines[start].replace(/^=+\d+=+/, '').trim()];
+  for (const l of lines.slice(start + 1)) {
+    if (/^SUMMARY:/.test(l)) break;
+    if (/main\.cpp:\d+/.test(l) && keep.length < 6) keep.push(l.trim());
+  }
+  return keep.join('\n');
+}
+
+/**
+ * Judge `code` against a problem. `which` = 'samples' (Run) or 'all' (Submit).
+ * After a WA or RE it keeps going so "passed k of n" is real; it stops at the first TLE.
+ */
+export async function judge(problemId: string, code: string, which: 'samples' | 'all'): Promise<JudgeResult> {
+  const meta = loadMeta(problemId);
+  const tests = listTests(problemId).filter((t) => which === 'all' || t.sample);
+  return judgeTests(meta, code, tests);
+}
+
+export async function judgeTests(meta: Meta, code: string, tests: TestCase[]): Promise<JudgeResult> {
+  const c = compile(code);
+  const res: JudgeResult = {
+    verdict: 'CE',
+    compiled: c.ok,
+    diagnostics: c.diagnostics,
+    compileOutput: c.stderr,
+    compileMs: c.ms,
+    tests: [],
+    passed: 0,
+    total: tests.length,
+    firstFail: null,
+    maxTimeMs: 0,
+  };
+  if (!c.ok) return res;
+
+  let stopped = false;
+  for (const t of tests) {
+    if (stopped) {
+      res.tests.push({ name: t.name, sample: t.sample, status: 'skipped', timeMs: 0 });
+      continue;
+    }
+    const input = fs.readFileSync(t.inFile, 'utf8');
+    const expected = fs.readFileSync(t.outFile, 'utf8');
+    const r = await runOneTest(c.bin, input, expected, meta, t.name, t.sample);
+    res.tests.push(r);
+    res.maxTimeMs = Math.max(res.maxTimeMs, r.timeMs);
+    if (r.status === 'pass') res.passed++;
+    else if (!res.firstFail) res.firstFail = t.name;
+    if (r.status === 're' && res.sanitizer === undefined && r.detail !== 'output limit exceeded') {
+      res.sanitizer = (await sanitizerReport(code, input)) ?? '';
+    }
+    if (r.status === 'tle') stopped = true;
+  }
+  const first = res.tests.find((t) => t.status !== 'pass');
+  res.verdict = !first ? 'AC' : first.status === 'tle' ? 'TLE' : first.status === 're' ? 'RE' : 'WA';
+  if (!res.sanitizer) delete res.sanitizer;
+  return res;
+}
+
+// One judge job at a time; the rest queue behind it.
+let chain: Promise<unknown> = Promise.resolve();
+export function enqueue<T>(job: () => Promise<T>): Promise<T> {
+  const next = chain.then(job, job);
+  chain = next.catch(() => {});
+  return next;
+}

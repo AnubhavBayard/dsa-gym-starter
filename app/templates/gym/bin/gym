@@ -1,0 +1,7 @@
+#!/bin/sh
+# Thin wrapper: the gym CLI lives in app/dist/shared/cli.js.
+here=$(cd "$(dirname "$0")" && pwd -P)
+GYM_DIR=${GYM_DIR:-$(dirname "$here")}
+export GYM_DIR
+app=${GYM_APP_DIR:-$(dirname "$GYM_DIR")/app}
+exec "${GYM_NODE:-node}" "$app/dist/shared/cli.js" "$@"

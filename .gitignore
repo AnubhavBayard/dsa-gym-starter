@@ -1,0 +1,5 @@
+# Your own gym (problems, code, submissions, learnings) is created here on install. Never commit it.
+/gym/
+graphify-out/
+.env
+.claude/settings.local.json

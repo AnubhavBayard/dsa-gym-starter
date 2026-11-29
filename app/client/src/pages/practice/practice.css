@@ -1,0 +1,171 @@
+/* Practice: problem panel | editor over console. From the "page: practice" block of the final app.css
+   (S/design/final/app.css), fitted to the React page: lucide icons carry .lucide (the mocks used .i), the grips are the
+   util Divider, and pane sizes come from usePane as --problem-w / --console-h. Values come from tokens.css. */
+
+/* the view: the panel takes at most 470px (the design), the editor wins the rest */
+.practice { display: grid; grid-template-columns: minmax(300px, min(35%, 470px)) 10px minmax(0, 1fr); height: 100%; min-height: 0; }
+/* a dragged width: the editor always keeps 400px (the main view's floor --main-min is 648px: 12 padding + 220 + 10 + 400 + 6 spare) */
+.practice.has-w { grid-template-columns: clamp(220px, var(--problem-w), calc(100% - 410px)) 10px minmax(0, 1fr); }
+/* a wide window (his is about 2000px): the design gives no rule past 1804px of view, so the statement may grow to 560px
+   and the editor still gets more than half */
+@container view (min-width: 1400px) { .practice:not(.has-w) { grid-template-columns: minmax(300px, min(32%, 560px)) 10px minmax(0, 1fr); } }
+.practice > .divider { width: auto; }
+/* the problem panel hidden: a rail with one button and its name, as the collapsed coach dock has */
+.practice.is-problem-shut { grid-template-columns: 38px 10px minmax(0, 1fr); }
+.pane-rail { flex: 1; display: flex; flex-direction: column; align-items: center; gap: 6px; padding: 6px 0; min-height: 0; }
+.problem { position: relative; }
+.problem-hide { position: absolute; top: 7px; right: 6px; }
+.practice-empty { display: grid; grid-template-columns: minmax(0, 1fr); place-items: center; }
+.practice-empty > .panel { padding: 24px 40px; }
+.practice-empty .empty-sub { display: inline-flex; align-items: center; gap: 6px; }
+
+.problem-col { display: flex; min-height: 0; min-width: 0; }
+.problem { flex: 1; display: flex; flex-direction: column; min-height: 0; overflow: hidden; }
+.problem .tabs { padding: 0 6px; }
+.problem .tab { height: 38px; }
+.problem-body { flex: 1; min-height: 0; overflow: auto; padding: 14px 16px 18px; scrollbar-width: thin; scrollbar-color: var(--line-strong) transparent; }
+.tab .count { padding: 0 5px; border-radius: var(--r-pill); background: var(--raised); }
+.why { display: flex; gap: 8px; margin-bottom: 12px; padding: 8px 10px; border-radius: var(--r-control); background: var(--raised); color: var(--text-2); font-size: var(--fs-label); }
+.why .lucide { width: 14px; height: 14px; margin-top: 2px; color: var(--text-3); }
+/* a constraint that is only symbols is a code chip on one line; one that needs words is a prose line */
+.constraints { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 8px; }
+.constraints code { padding: 3px 7px; white-space: nowrap; }
+.example { margin-top: 14px; }
+.example h4 { margin: 0 0 6px; font-size: var(--fs-label); font-weight: 600; }
+.problem .fold-quiet { margin-top: 10px; }
+.problem .fold-quiet > .md { padding: 2px 0 6px; }
+
+/* test io: examples (two columns), the console (input | expected | his output) */
+.io { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.io > div { min-width: 0; border-radius: var(--r-control); background: var(--code-bg); border: 1px solid var(--line); }
+.io-label { display: block; padding: 6px 10px 0; color: var(--text-3); font-size: var(--fs-meta); font-weight: 500; }
+.io pre { margin: 0; padding: 4px 10px 8px; color: var(--text); font-size: var(--fs-code); line-height: 20px; overflow-x: auto; scrollbar-width: thin; scrollbar-color: var(--line-strong) transparent; }
+.io-3, .io-2, .io-1 { padding: 0 10px 10px; min-height: 0; overflow: auto; scrollbar-width: thin; scrollbar-color: var(--line-strong) transparent; align-items: start; align-content: start; }
+.io-3 { grid-template-columns: 1fr 1fr 1fr; }
+.io-1 { grid-template-columns: minmax(0, 1fr); }
+.io-extra { grid-column: 1 / -1; }
+.diff { padding: 4px 0 8px; font: 400 var(--fs-code)/20px var(--mono); }
+.diff-line { display: grid; grid-template-columns: 26px minmax(0, 1fr) 20px; align-items: center; padding: 0 6px 0 0; white-space: pre; }
+.diff-line > span:nth-child(2) { overflow: hidden; text-overflow: ellipsis; }
+.diff-n { color: var(--text-3); text-align: right; padding-right: 10px; font-size: var(--fs-meta); }
+.diff-line.is-exp { background: var(--ac-bg); }
+.diff-line.is-got { background: var(--wa-bg); }
+.diff-line .lucide { width: 13px; height: 13px; }
+.diff-ok { color: var(--ac); }
+.diff-bad { color: var(--wa); }
+.io-hidden { display: flex; align-items: center; gap: 10px; min-height: 44px; padding: 0 10px; color: var(--text-2); }
+.io > .io-hidden { border-style: dashed; border-color: var(--line-strong); background: transparent; }
+.io-hidden > .lucide { color: var(--text-3); }
+.custom-input { display: block; width: 100%; min-height: 96px; resize: vertical; padding: 4px 10px 8px; background: none; border: 0; outline: 0; color: var(--text); font: 400 var(--fs-code)/20px var(--mono); }
+.io > div:has(> .custom-input:focus-visible) { outline: 2px solid var(--accent); outline-offset: 0; }
+
+/* submissions */
+.subs { display: grid; grid-template-columns: minmax(0, 1fr); margin: -6px -8px 0; }
+.sub { border-bottom: 1px solid var(--line); }
+.sub-row { display: flex; align-items: center; gap: 10px; width: 100%; min-height: 40px; padding: 0 8px; border-radius: var(--r-control); }
+.sub-row:hover { background: var(--raised); }
+.sub-row .fold-arrow { width: 14px; height: 14px; }
+.sub.is-open .sub-row .fold-arrow { transform: rotate(90deg); }
+.t-when { white-space: nowrap; }
+.sub-n { color: var(--text-3); font-size: var(--fs-label); min-width: 3ch; }
+.sub-pass { color: var(--text); font-weight: 500; }
+.sub-note { display: flex; gap: 8px; padding: 0 8px 10px 8px; color: var(--text-2); font-size: var(--fs-label); }
+.sub-note .lucide { width: 14px; height: 14px; margin-top: 1px; color: var(--text-3); }
+.sub:not(.is-open) .sub-note span { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.sub-code { padding: 0 8px 10px; }
+.sub-actions { display: flex; gap: 6px; }
+.sub-code .codeblock { margin-bottom: 0; }
+.problem .empty-sub { display: inline-flex; align-items: center; gap: 6px; }
+
+/* approach: nudges open one at a time; locked ones are numbered discs with one lock */
+.nudges-head { display: flex; align-items: center; gap: 8px; margin-bottom: 8px; }
+.nudges-head .lucide { color: var(--text-3); }
+.nudges-head .cost { margin-left: auto; padding: 0 7px; line-height: 22px; border-radius: var(--r-chip); background: var(--tle-bg); font-size: var(--fs-label); }
+.nudges-head .cost.is-paid { background: var(--raised); color: var(--text-3); }
+.nudge, .nudge-locked, .nudge-start { border-top: 1px solid var(--line); }
+.nudge > summary, .nudge-start { display: grid; grid-template-columns: 22px minmax(0, 1fr) 16px; align-items: center; gap: 8px; min-height: 40px; }
+.nudge-start { width: 100%; }
+.nudge-start:hover .nudge-q, .nudge > summary:hover .nudge-q { text-decoration: underline; text-decoration-color: var(--text-3); text-underline-offset: 3px; }
+.nudge-n { display: grid; place-items: center; width: 22px; height: 22px; border-radius: 50%; background: var(--raised); color: var(--text-2); font-size: var(--fs-label); font-weight: 600; }
+.nudge-q { color: var(--text); font-weight: 500; }
+.nudge[open] .nudge-n { background: var(--accent); color: var(--on-accent); }
+.nudge > summary > .lucide, .nudge-start > .lucide { color: var(--text-3); width: 14px; height: 14px; }
+.nudge[open] > summary .fold-arrow { transform: rotate(90deg); }
+.nudge > .md { padding: 0 0 12px 30px; }
+.nudge-locked { display: flex; align-items: center; gap: 8px; min-height: 40px; color: var(--text-3); }
+.nudge-locked .nudge-n { color: var(--text-3); }
+.nudge-locked .lucide { width: 14px; height: 14px; margin-left: auto; }
+.nudges + .locked, .nudges + .solution { margin-top: 14px; }
+.locked { display: flex; align-items: center; gap: 10px; padding: 12px; border-radius: var(--r-control); border: 1px dashed var(--line-strong); }
+.locked > .lucide { color: var(--text-3); }
+.locked div { display: grid; flex: 1; }
+.locked span { color: var(--text-3); font-size: var(--fs-label); }
+.solution { border-top: 1px solid var(--line); padding-top: 12px; }
+.targets { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin: 4px 0 12px; }
+
+/* the editor wins: the console takes what it needs, never more than 38% of the work column */
+.work { display: grid; grid-template-rows: minmax(0, 1fr) 10px fit-content(38%); min-height: 0; min-width: 0; container: work / inline-size; }
+.work.has-h { grid-template-rows: minmax(0, 1fr) 10px clamp(44px, var(--console-h), calc(100% - 150px)); }
+.work.is-shut { grid-template-rows: minmax(0, 1fr) 10px auto; }
+.work > .divider { height: auto; }
+.editor { display: flex; flex-direction: column; min-height: 0; overflow: hidden; }
+.editor-bar { display: flex; align-items: center; gap: 8px; height: 44px; padding: 0 8px 0 14px; border-bottom: 1px solid var(--line); flex: none; }
+.editor-bar > .lucide { color: var(--text-3); }
+.saved { display: inline-flex; align-items: center; gap: 6px; color: var(--text-3); font-size: var(--fs-label); }
+.saved.is-error { color: var(--wa); }
+.editor-wrap { flex: 1; min-height: 0; position: relative; background: var(--code-bg); border-radius: 0 0 var(--r-panel) var(--r-panel); overflow: hidden; }
+.editor-host { position: absolute; inset: 0; }
+
+.console-slot { display: flex; min-height: 0; }
+.console { flex: 1; display: grid; grid-template-rows: auto auto minmax(0, 1fr); gap: 10px; min-height: 0; overflow: hidden; }
+.console-bar { grid-template-rows: auto; }
+.vband { display: flex; align-items: center; gap: 10px; min-height: 42px; padding: 0 8px 0 6px; border-radius: var(--r-panel) var(--r-panel) 0 0; min-width: 0; }
+.console-bar .vband { border-radius: var(--r-panel); }
+.vband-ac { background: var(--ac-bg); }
+.vband-wa { background: var(--wa-bg); }
+.vband-tle { background: var(--tle-bg); }
+.vband-re { background: var(--re-bg); }
+.vband-ce { background: var(--ce-bg); }
+.vband .verdict { background: none; font-size: var(--fs-emph); font-weight: 600; }
+.vband .verdict .lucide { width: 17px; height: 17px; }
+.vband-count { color: var(--text); font-weight: 500; white-space: nowrap; }
+.vband-busy, .vband-idle { display: inline-flex; align-items: center; gap: 8px; padding-left: 6px; color: var(--text-2); font-weight: 500; white-space: nowrap; }
+.vband-idle { gap: 6px; color: var(--text-3); }
+.vband-idle .lucide, .vband-busy .lucide { color: var(--text-3); }
+.chip-warn { color: var(--tle); background: var(--tle-bg); }
+.chip-warn .lucide { color: var(--tle); }
+.console-tools { display: flex; align-items: center; gap: 10px; padding: 0 10px; min-width: 0; }
+.tchips { display: flex; flex-wrap: wrap; gap: 4px; min-width: 0; }
+.tchip { display: inline-flex; align-items: center; gap: 3px; height: 24px; padding: 0 6px 0 4px; border-radius: var(--r-chip); font: 500 var(--fs-meta) var(--mono); cursor: pointer; }
+.tchip .lucide { width: 12px; height: 12px; stroke-width: 2.5; }
+.tchip-pass { background: var(--ac-bg); color: var(--ac); }
+.tchip-fail { background: var(--wa-bg); color: var(--wa); }
+.tchip-tle { background: var(--tle-bg); color: var(--tle); }
+.tchip-re { background: var(--re-bg); color: var(--re); }
+.tchip-skip { background: var(--raised); color: var(--text-3); }
+.tchip.is-selected { outline: 1.5px solid var(--accent); outline-offset: 1px; color: var(--text); }
+.tmarks { display: inline-flex; flex-wrap: wrap; gap: 3px; min-width: 0; max-height: 16px; overflow: hidden; }
+.tmark { display: inline-grid; place-items: center; width: 16px; height: 16px; border-radius: var(--r-cell); }
+.tmark .lucide { width: 11px; height: 11px; stroke-width: 3; }
+.tmark-pass { background: var(--ac-bg); color: var(--ac); }
+.tmark-wa { background: var(--wa-bg); color: var(--wa); }
+.tmark-tle { background: var(--tle-bg); color: var(--tle); }
+.tmark-re { background: var(--re-bg); color: var(--re); }
+.tmark-skipped { background: var(--raised); color: var(--text-3); }
+@container work (max-width: 540px) { .editor-bar .kbd { display: none; } .console-tools { flex-wrap: wrap; gap: 4px; } .tchips { display: contents; } }
+
+/* Save to notes (top bar popover) */
+.save-notes { display: grid; gap: 12px; width: 300px; max-width: 100%; }
+.save-notes .menu { max-height: 220px; overflow: auto; margin: 0 -6px; }
+.save-new { display: flex; gap: 6px; }
+.save-new .field { flex: 1; min-width: 0; height: var(--control-h); }
+.save-notes .field-hint { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* the problem's facts keep their size in the top bar; a long title gives way (ellipsis) instead of sliding under Save */
+.topbar-meta:has(> .pr-fact), .topbar-actions:has(.save-pop) { flex: none; }
+
+/* a wide work area (1200px and more): the open console is a column beside the editor, its io stacked */
+.work.is-side { grid-template-columns: minmax(0, 1fr) 10px minmax(380px, 36%); grid-template-rows: minmax(0, 1fr); }
+.work.is-side.has-w { grid-template-columns: minmax(0, 1fr) 10px clamp(320px, var(--console-w), calc(100% - 520px)); }
+.work.is-side > .divider { width: auto; height: auto; }
+.work.is-side .io-3, .work.is-side .io-2 { grid-template-columns: minmax(0, 1fr); }
+.work.is-side .console-tools { flex-wrap: wrap; }

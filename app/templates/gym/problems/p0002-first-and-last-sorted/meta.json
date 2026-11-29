@@ -1,0 +1,18 @@
+{
+  "id": "p0002-first-and-last-sorted",
+  "title": "First and Last (sorted)",
+  "topics": [
+    "binary-search"
+  ],
+  "level": 2,
+  "timeLimitMs": 1000,
+  "memoryLimitMb": 256,
+  "checker": "tokens",
+  "targets": [
+    "edge-case-missed",
+    "uninitialised-variable"
+  ],
+  "why": "First and last occurrence, but the array is sorted and there are many queries.",
+  "createdAt": "2026-11-20T10:52:07+05:30",
+  "status": "draft"
+}

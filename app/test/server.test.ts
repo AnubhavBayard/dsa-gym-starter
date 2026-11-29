@@ -1,0 +1,243 @@
+import './env';
+import assert from 'node:assert/strict';
+import { ChildProcess, execFileSync, spawn } from 'node:child_process';
+import fs from 'node:fs';
+import path from 'node:path';
+import { after, before, test } from 'node:test';
+import WebSocket from 'ws';
+import { APP_DIR, GYM_DIR } from '../shared/store';
+
+const PORT = 4600 + Math.floor(Math.random() * 300);
+const BASE = `http://127.0.0.1:${PORT}`;
+const P1 = 'p0001-find-in-sorted';
+let server: ChildProcess;
+let token = '';
+let cookie = '';
+
+const req = (method: string, p: string, body?: unknown, headers: Record<string, string> = {}) =>
+  fetch(BASE + p, {
+    method,
+    redirect: 'manual',
+    headers: { cookie, ...(method === 'GET' ? {} : { origin: BASE, 'content-type': 'application/json' }), ...headers },
+    body: body === undefined ? undefined : JSON.stringify(body),
+  });
+const json = async (method: string, p: string, body?: unknown) => {
+  const r = await req(method, p, body);
+  const data: any = await r.json();
+  assert.equal(r.status, 200, `${method} ${p}: ${JSON.stringify(data)}`);
+  return data;
+};
+const wsStatus = (headers: Record<string, string>) =>
+  new Promise<string>((resolve) => {
+    const ws = new WebSocket(`ws://127.0.0.1:${PORT}/ws`, { headers });
+    ws.on('open', () => { ws.close(); resolve('open'); });
+    ws.on('unexpected-response', (_r, res) => resolve(String(res.statusCode)));
+    ws.on('error', () => resolve('error'));
+  });
+
+before(async () => {
+  server = spawn(process.execPath, [path.join(APP_DIR, 'dist', 'server', 'index.js')], {
+    env: { ...process.env, GYM_DIR, GYM_PORT: String(PORT), GYM_NO_COACH: '1' },
+    stdio: ['ignore', 'pipe', 'inherit'],
+  });
+  token = await new Promise<string>((resolve, reject) => {
+    server.stdout!.on('data', (d: Buffer) => {
+      const m = /token=([a-f0-9]+)/.exec(d.toString());
+      if (m) resolve(m[1]);
+    });
+    server.on('exit', (c) => reject(new Error(`server exited ${c}`)));
+  });
+  const r = await fetch(`${BASE}/?token=${token}`, { redirect: 'manual' });
+  assert.equal(r.status, 302);
+  assert.equal(r.headers.get('location'), '/');
+  const set = r.headers.get('set-cookie')!;
+  assert.match(set, /HttpOnly/);
+  assert.match(set, /SameSite=Strict/);
+  cookie = set.split(';')[0];
+  // first start builds the seed problems in the background
+  for (let i = 0; i < 240; i++) {
+    const b = await json('GET', '/api/boot');
+    if (b.problems.length === 3) return;
+    await new Promise((r2) => setTimeout(r2, 500));
+  }
+  throw new Error('seed problems were not built');
+});
+
+after(() => server?.kill());
+
+test('security: token, Host and Origin are required everywhere', async () => {
+  assert.equal(fs.statSync(path.join(GYM_DIR, 'data', '.token')).mode & 0o777, 0o600);
+  assert.equal((await fetch(`${BASE}/api/boot`)).status, 403, 'no cookie');
+  assert.equal((await fetch(`${BASE}/`)).status, 403, 'no cookie on the page');
+  assert.equal((await fetch(`${BASE}/?token=${'0'.repeat(48)}`, { redirect: 'manual' })).status, 403, 'wrong token');
+  assert.equal((await req('GET', '/api/boot', undefined, { origin: 'http://evil.example' })).status, 403, 'foreign origin');
+  assert.equal((await req('POST', `/api/open/${P1}`, {}, { origin: 'http://evil.example' })).status, 403);
+  assert.equal((await fetch(`${BASE}/api/open/${P1}`, { method: 'POST', headers: { cookie } })).status, 403, 'POST without Origin');
+  // DNS rebinding: right address, wrong Host header
+  const raw = await new Promise<string>((resolve) => {
+    const s = require('node:net').connect(PORT, '127.0.0.1', () => s.write(`GET /api/boot HTTP/1.1\r\nHost: evil.example\r\nCookie: ${cookie}\r\nConnection: close\r\n\r\n`));
+    let out = '';
+    s.on('data', (d: Buffer) => (out += d));
+    s.on('end', () => resolve(out));
+  });
+  assert.match(raw, /^HTTP\/1\.1 403/);
+  assert.equal(await wsStatus({ origin: BASE }), '403', 'ws without cookie');
+  assert.equal(await wsStatus({ cookie, origin: 'http://evil.example' }), '403', 'ws from a foreign origin');
+  assert.equal(await wsStatus({ cookie }), '403', 'ws without origin');
+  assert.equal(await wsStatus({ cookie, origin: BASE }), 'open');
+  assert.equal((await req('GET', '/api/boot')).status, 200);
+});
+
+test('the page and its assets are served locally with a CSP', async () => {
+  const r = await req('GET', '/');
+  assert.equal(r.status, 200);
+  const html = await r.text();
+  assert.match(r.headers.get('content-security-policy')!, /default-src 'self'/);
+  assert.doesNotMatch(html, /https?:\/\//, 'no CDN references');
+  const asset = /src="(\/assets\/[^"]+\.js)"/.exec(html)![1];
+  assert.equal((await req('GET', asset)).status, 200);
+  assert.equal((await req('GET', '/../../etc/passwd')).headers.get('content-type'), 'text/html; charset=utf-8');
+});
+
+test('end to end: open, autosave, run, wrong submit, reveal, locked solution, AC, unlocked', async () => {
+  const p = await json('POST', `/api/open/${P1}`, {});
+  assert.equal(p.meta.title, 'Find in Sorted');
+  assert.equal(p.meta.targets, undefined, 'targets hidden before solving');
+  assert.equal(p.samples.length, 2);
+  assert.equal(p.samples[0].output, '3\n-1\n0\n');
+  assert.match(p.code, /int main\(\) \{\n\n {4}return 0;/, 'starter code');
+  assert.ok(p.openedAt);
+  assert.equal(JSON.parse(fs.readFileSync(path.join(GYM_DIR, 'data', 'state.json'), 'utf8')).currentProblem, P1);
+
+  const wrong = p.code.replace('    return 0;', '    int n, q; cin >> n >> q;\n    while (q--) cout << -1 << endl;\n    return 0;');
+  await json('PUT', `/api/code/${P1}`, { code: wrong });
+  assert.equal(fs.readFileSync(path.join(GYM_DIR, 'workspace', P1, 'main.cpp'), 'utf8'), wrong);
+
+  const run = await json('POST', `/api/run/${P1}`, { code: wrong, customInput: '1 1\n5\n5\n' });
+  assert.equal(run.tests.length, 2);
+  assert.equal(run.tests[0].status, 'wa');
+  assert.equal(run.inputs['sample-1'].expected, '3\n-1\n0\n');
+  assert.equal(run.custom.got, '-1\n');
+
+  const s1 = await json('POST', `/api/submit/${P1}`, { code: wrong });
+  assert.equal(s1.verdict, 'WA');
+  assert.equal(s1.total, 12);
+  const hidden = s1.tests.filter((t: any) => !t.sample);
+  assert.ok(hidden.every((t: any) => /^hidden \d+$/.test(t.name) && t.got === undefined), 'hidden tests stay hidden');
+
+  assert.equal((await req('GET', `/api/solution/${P1}`)).status, 403, 'solution locked');
+  const rev = await json('POST', `/api/reveal/${s1.n}`, {});
+  assert.equal(rev.name, 'sample-1');
+
+  const good = fs.readFileSync(path.join(GYM_DIR, 'problems', P1, 'ref', 'solution.cpp'), 'utf8');
+  const s2 = await json('POST', `/api/submit/${P1}`, { code: good });
+  assert.equal(s2.verdict, 'AC');
+  assert.equal(s2.passed, 12);
+
+  const after2 = await json('GET', `/api/problem/${P1}`);
+  assert.equal(after2.solved, true);
+  assert.deepEqual(after2.submissions.map((s: any) => s.verdict), ['AC', 'WA']);
+  assert.ok(after2.meta.targets.length > 0, 'targets shown once solved');
+  const sol = await json('GET', `/api/solution/${P1}`);
+  assert.match(sol.solution, /lo <= hi/);
+  assert.match(sol.editorial, /## Approach/);
+
+  const row = (await json('GET', '/api/boot')).problems.find((x: any) => x.id === P1);
+  assert.equal(row.status, 'solved');
+  assert.equal(row.score, 85); // 100 - 10 (one wrong) - 5 (one reveal)
+  assert.equal((await json('GET', `/api/submission/${s1.n}`)).code, wrong);
+});
+
+test('give up: logged, problem becomes studied', async () => {
+  const id = 'p0003-count-in-sorted';
+  await json('POST', `/api/open/${id}`, {});
+  assert.equal((await req('GET', `/api/solution/${id}`)).status, 403);
+  const sol = await json('POST', `/api/giveup/${id}`, {});
+  assert.match(sol.solution, /smaller/);
+  assert.deepEqual(sol.targets, [], 'targets stay hidden after a give-up (SPEC: until solved)');
+  const row = (await json('GET', '/api/boot')).problems.find((x: any) => x.id === id);
+  assert.equal(row.status, 'studied');
+  assert.equal(row.score, 0);
+});
+
+test('dashboard numbers equal `gym stats` for the same data', async () => {
+  const api = await json('GET', '/api/stats');
+  const cli = JSON.parse(execFileSync(path.join(GYM_DIR, 'bin', 'gym'), ['stats', '--json'], { encoding: 'utf8', env: { ...process.env, GYM_APP_DIR: APP_DIR } }));
+  delete api.generatedAt;
+  delete cli.generatedAt;
+  assert.deepEqual(api, cli);
+  const bs = api.topics.find((t: any) => t.topic === 'binary-search');
+  // one level-1 solve at score 85: 100 * (1 - e^(-0.85/8)) = 10.08 -> 10
+  assert.equal(bs.mastery, 10);
+  assert.equal(bs.solved, 1);
+  assert.equal(bs.attempted, 2); // p0001 solved, p0003 studied
+  assert.equal(api.calendar.currentStreak, 1);
+  const learn = await json('GET', '/api/learnings');
+  assert.match(learn.markdown, /^# Learnings/);
+});
+
+test('bad input is rejected', async () => {
+  assert.equal((await req('POST', '/api/open/p9999-nope', {})).status, 404);
+  assert.equal((await req('POST', '/api/open/..%2F..%2Fetc', {})).status, 404);
+  assert.equal((await req('POST', `/api/submit/${P1}`, { code: 5 })).status, 400);
+  assert.equal((await req('POST', '/api/settings', { coachReviews: 'yes' })).status, 400);
+  assert.equal((await req('GET', '/api/submission/999')).status, 400);
+  // links: only web addresses may be handed to the desktop
+  for (const url of ['file:///etc/passwd', 'javascript:alert(1)', 'not a url', undefined]) {
+    assert.equal((await req('POST', '/api/open-external', { url })).status, 400, String(url));
+  }
+  assert.equal((await req('POST', '/api/coach/teach', { text: ' \n ' })).status, 400);
+  assert.equal((await req('POST', '/api/coach/focus', { text: 'Binary search, typed from memory' })).status, 200);
+});
+
+test('notes: stored as markdown, read back as a tree, never overwritten blindly', async () => {
+  const snippet = '```cpp\n#include <bits/stdc++.h>\n# not a heading\nint lo = 0;\n```';
+  const doc = { body: '', children: [
+    { title: 'Shortcuts', body: 'lo + (hi - lo) / 2', children: [{ title: 'Template', body: snippet, children: [] }] },
+    { title: 'Questions', body: '', children: [] },
+  ] };
+  const { version } = await json('PUT', '/api/notes/binary-search', { doc, base: null });
+  const file = path.join(GYM_DIR, 'notes', 'binary-search.md');
+  assert.equal(fs.readFileSync(file, 'utf8'), `# Shortcuts\n\nlo + (hi - lo) / 2\n\n## Template\n\n${snippet}\n\n# Questions\n`);
+  assert.deepEqual(await json('GET', '/api/notes/binary-search'), { doc, version });
+  assert.deepEqual((await json('GET', '/api/notes')).topics, ['binary-search']);
+  // the coach edits the file: the browser's stale copy must not overwrite it
+  fs.appendFileSync(file, '\n## From the coach\n\nadded\n');
+  assert.equal((await req('PUT', '/api/notes/binary-search', { doc, base: version })).status, 409);
+  const fresh = await json('GET', '/api/notes/binary-search');
+  assert.equal(fresh.doc.children[1].children[0].title, 'From the coach');
+  assert.equal((await req('PUT', '/api/notes/binary-search', { doc, base: null })).status, 409); // "new topic" over an existing one
+  assert.equal((await req('PUT', '/api/notes/..%2Fx', { doc, base: null })).status, 400);
+  assert.equal((await req('PUT', `/api/notes/${'a'.repeat(61)}`, { doc, base: null })).status, 400, 'a name over 60 characters');
+  assert.equal((await req('PUT', '/api/notes/ok', { doc: { body: '', children: [{ title: 5 }] }, base: null })).status, 400);
+  assert.equal((await req('GET', '/api/notes/nope')).status, 404);
+  assert.deepEqual((await json('GET', '/api/notes')).notes.map((n: any) => [n.topic, n.version, n.doc.children.length]), [['binary-search', fresh.version, 2]]);
+  await json('DELETE', '/api/notes/binary-search');
+  assert.deepEqual((await json('GET', '/api/notes')).topics, []);
+
+  // saving a problem as a question: creates the topic with its starter branches, once
+  assert.equal((await json('POST', '/api/notes/two-pointers/question', { problem: P1 })).added, true);
+  assert.equal((await json('POST', '/api/notes/two-pointers/question', { problem: P1 })).added, false);
+  const saved = fs.readFileSync(path.join(GYM_DIR, 'notes', 'two-pointers.md'), 'utf8');
+  assert.match(saved, /^# Shortcuts\n\n# Approach\n\n# Questions\n\n- Find in Sorted \(`p0001-find-in-sorted`\)\n\n# Snippets\n$/);
+  assert.equal((await req('POST', '/api/notes/two-pointers/question', { problem: 'p9999-nope' })).status, 404);
+  assert.equal((await req('POST', '/api/notes/Bad%20Name/question', { problem: P1 })).status, 400);
+  await json('DELETE', '/api/notes/two-pointers');
+});
+
+test('approach nudges: no code, cost one level-1 hint once, free after giving up', async () => {
+  const hints = (id: string) => fs.readFileSync(path.join(GYM_DIR, 'data', 'events.jsonl'), 'utf8').split('\n').filter((l) => l.includes('"hint"') && l.includes(id)).length;
+  const P2 = 'p0002-first-and-last-sorted'; // untouched so far: opening the nudges costs a hint
+  const before = await json('GET', `/api/problem/${P2}`);
+  assert.deepEqual([before.hasApproach, before.hintLevel, hints(P2)], [true, 0, 0]);
+  const a = await json('POST', `/api/approach/${P2}`);
+  assert.ok(a.nudges.length >= 3);
+  assert.ok(a.nudges.every((n: any) => n.title && n.body && !n.body.includes('```')));
+  await json('POST', `/api/approach/${P2}`);
+  assert.equal(hints(P2), 1); // once, not per view
+  assert.equal((await json('GET', `/api/problem/${P2}`)).hintLevel, 1);
+  const P3 = 'p0003-count-in-sorted'; // given up earlier: nothing left to protect, so no hint is logged
+  await json('POST', `/api/approach/${P3}`);
+  assert.equal(hints(P3), 0);
+  assert.equal((await req('POST', '/api/approach/p9999-nope', {})).status, 404);
+});

@@ -1,0 +1,307 @@
+// Paths, config, and the plain-file data store shared by the server and the gym CLI.
+import fs from 'node:fs';
+import path from 'node:path';
+
+export const APP_DIR = path.resolve(__dirname, '..', '..');
+export const GYM_DIR = path.resolve(process.env.GYM_DIR || path.join(APP_DIR, '..', 'gym'));
+
+export const P = {
+  config: () => path.join(GYM_DIR, 'config.json'),
+  learnings: () => path.join(GYM_DIR, 'learnings.md'),
+  notes: () => path.join(GYM_DIR, 'notes'),
+  problems: () => path.join(GYM_DIR, 'problems'),
+  problem: (id: string) => path.join(GYM_DIR, 'problems', id),
+  workspace: (id: string) => path.join(GYM_DIR, 'workspace', id, 'main.cpp'),
+  data: (...p: string[]) => path.join(GYM_DIR, 'data', ...p),
+};
+
+// ---- types -----------------------------------------------------------------
+
+export type Verdict = 'AC' | 'WA' | 'TLE' | 'RE' | 'CE';
+
+export interface Meta {
+  id: string;
+  title: string;
+  topics: string[];
+  level: number;
+  timeLimitMs: number;
+  memoryLimitMb: number;
+  checker: 'tokens' | 'lines';
+  targets: string[];
+  why: string;
+  createdAt: string;
+  status: 'draft' | 'ready' | 'archived';
+}
+
+export interface Submission {
+  n: number;
+  ts: string;
+  problem: string;
+  verdict: Verdict;
+  passed: number;
+  total: number;
+  firstFail: string | null;
+  warnings: number;
+  maxTimeMs: number;
+  code: string;
+  secondsSinceOpen: number;
+}
+
+export type GymEvent =
+  | { ts: string; type: 'opened'; problem: string }
+  | { ts: string; type: 'hint'; problem: string; level: number }
+  | { ts: string; type: 'reveal'; problem: string; submission: number }
+  | { ts: string; type: 'solution-viewed'; problem: string }
+  | { ts: string; type: 'review'; submission: number; note: string };
+
+export interface Mistake {
+  ts: string;
+  problem: string | null;
+  submission: number | null;
+  tag: string;
+  kind: 'bug' | 'concept' | 'style';
+  note: string;
+}
+
+export interface Taxonomy {
+  topicGroups: { group: string; topics: string[] }[];
+  mistakeTags: { tag: string; meaning: string }[];
+}
+
+export interface RunSummary {
+  ts: string;
+  compiled: boolean;
+  warnings: string[];
+  errors?: string[];
+  samples: { name: string; pass: boolean; status: string; got: string }[];
+}
+
+export interface State {
+  currentProblem: string | null;
+  codePath: string | null;
+  openedAt: string | null;
+  lastRun: RunSummary | null;
+  lastSubmission: number | null;
+}
+
+export interface CoachState {
+  busy: boolean;
+  ts: string;
+  seenSubmission: number;
+  seenRunTs: string | null;
+  seenProblem: string | null;
+}
+
+export interface Config {
+  port: number;
+  limits: { timeLimitMs: number; memoryLimitMb: number; outputLimitBytes: number };
+  scoring: {
+    wrongPenalty: number;
+    hintPenalty: number[]; // index = highest hint level used (0..3)
+    revealPenalty: number;
+    minScore: number;
+    halfLifeDays: number;
+    masteryScale: number;
+    staleDays: number;
+  };
+  coachReviews: boolean;
+  greetOnLaunch: boolean;
+  rememberChats: boolean;
+  useApiKeyFromEnv: boolean;
+  coachCommand: string;
+  coachArgs: string[];
+  model: string | null;
+  paths: { node: string | null; gpp: string | null; claude: string | null };
+}
+
+export const DEFAULT_CONFIG: Config = {
+  port: 4517,
+  limits: { timeLimitMs: 1000, memoryLimitMb: 256, outputLimitBytes: 1024 * 1024 },
+  scoring: {
+    wrongPenalty: 10,
+    hintPenalty: [0, 5, 15, 30],
+    revealPenalty: 5,
+    minScore: 30,
+    halfLifeDays: 60,
+    masteryScale: 8,
+    staleDays: 21,
+  },
+  coachReviews: true,
+  greetOnLaunch: true,
+  rememberChats: true, // the coach starts by continuing its last conversation
+  useApiKeyFromEnv: false,
+  coachCommand: 'claude',
+  // The coach must not load the user's global hooks, skills or CLAUDE.md.
+  // --strict-mcp-config and --no-chrome also keep out the account's claude.ai connectors, plugin MCP
+  // servers and Claude in Chrome (checked with /mcp on Claude Code 2.1.329: 8 servers before, 1 after).
+  coachArgs: ['--setting-sources', 'project,local', '--permission-mode', 'manual', '--strict-mcp-config', '--no-chrome'],
+  model: null,
+  paths: { node: null, gpp: null, claude: null },
+};
+
+// ---- file helpers ----------------------------------------------------------
+
+export function readJson<T>(file: string, fallback: T): T {
+  try {
+    return JSON.parse(fs.readFileSync(file, 'utf8')) as T;
+  } catch (e: any) {
+    if (e.code === 'ENOENT') return fallback;
+    throw new Error(`${file}: ${e.message}`);
+  }
+}
+
+/** Atomic write: a reader never sees a half-written file. */
+export function writeFileAtomic(file: string, text: string): void {
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  const tmp = `${file}.${process.pid}.tmp`;
+  fs.writeFileSync(tmp, text);
+  fs.renameSync(tmp, file);
+}
+
+export function writeJson(file: string, value: unknown): void {
+  writeFileAtomic(file, JSON.stringify(value, null, 2) + '\n');
+}
+
+export function readJsonl<T>(file: string): T[] {
+  let text: string;
+  try {
+    text = fs.readFileSync(file, 'utf8');
+  } catch (e: any) {
+    if (e.code === 'ENOENT') return [];
+    throw e;
+  }
+  return text
+    .split('\n')
+    .filter((l) => l.trim())
+    .map((l) => JSON.parse(l) as T);
+}
+
+export function appendJsonl(file: string, value: unknown): void {
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  fs.appendFileSync(file, JSON.stringify(value) + '\n');
+}
+
+/** ISO 8601 with the local UTC offset, e.g. 2026-11-21T09:10:00+05:30. */
+export function isoLocal(d: Date = new Date()): string {
+  const off = -d.getTimezoneOffset();
+  const pad = (n: number) => String(Math.abs(n)).padStart(2, '0');
+  const local = new Date(d.getTime() + off * 60000).toISOString().slice(0, 19);
+  return `${local}${off >= 0 ? '+' : '-'}${pad(Math.trunc(off / 60))}:${pad(off % 60)}`;
+}
+
+/** Local calendar day (YYYY-MM-DD) of a timestamp. */
+export function localDay(ts: string | Date): string {
+  return isoLocal(typeof ts === 'string' ? new Date(ts) : ts).slice(0, 10);
+}
+
+// ---- data access -----------------------------------------------------------
+
+export function loadConfig(): Config {
+  const c = readJson<Partial<Config>>(P.config(), {});
+  return {
+    ...DEFAULT_CONFIG,
+    ...c,
+    limits: { ...DEFAULT_CONFIG.limits, ...c.limits },
+    scoring: { ...DEFAULT_CONFIG.scoring, ...c.scoring },
+    paths: { ...DEFAULT_CONFIG.paths, ...c.paths },
+  };
+}
+
+export const loadTaxonomy = () =>
+  readJson<Taxonomy>(P.data('taxonomy.json'), { topicGroups: [], mistakeTags: [] });
+export const allTopics = (t: Taxonomy) => t.topicGroups.flatMap((g) => g.topics);
+
+export const loadSubmissions = () => readJsonl<Submission>(P.data('submissions.jsonl'));
+export const loadEvents = () => readJsonl<GymEvent>(P.data('events.jsonl'));
+export const loadMistakes = () => readJsonl<Mistake>(P.data('mistakes.jsonl'));
+export const logEvent = (e: GymEvent) => appendJsonl(P.data('events.jsonl'), e);
+
+const EMPTY_STATE: State = {
+  currentProblem: null,
+  codePath: null,
+  openedAt: null,
+  lastRun: null,
+  lastSubmission: null,
+};
+export const loadState = () => ({ ...EMPTY_STATE, ...readJson<Partial<State>>(P.data('state.json'), {}) });
+export const saveState = (s: State) => writeJson(P.data('state.json'), s);
+
+const EMPTY_COACH: CoachState = { busy: false, ts: '', seenSubmission: 0, seenRunTs: null, seenProblem: null };
+export const loadCoachState = () => ({
+  ...EMPTY_COACH,
+  ...readJson<Partial<CoachState>>(P.data('coach.json'), {}),
+});
+export const saveCoachState = (s: CoachState) => writeJson(P.data('coach.json'), s);
+
+export const PROBLEM_ID = /^p\d{4}-[a-z0-9]+(-[a-z0-9]+)*$/;
+
+export function loadMeta(id: string): Meta {
+  if (!PROBLEM_ID.test(id)) throw new Error(`bad problem id: ${id}`);
+  const file = path.join(P.problem(id), 'meta.json');
+  if (!fs.existsSync(file)) throw new Error(`no such problem: ${id}`);
+  return readJson<Meta>(file, null as never);
+}
+
+/** Every problem with a readable meta.json, in id order. Drafts included: callers filter. */
+export function listProblems(): Meta[] {
+  let ids: string[];
+  try {
+    ids = fs.readdirSync(P.problems());
+  } catch {
+    return [];
+  }
+  const out: Meta[] = [];
+  for (const id of ids.filter((x) => PROBLEM_ID.test(x)).sort()) {
+    try {
+      out.push(loadMeta(id));
+    } catch {
+      // a half-written draft must not break the app
+    }
+  }
+  return out;
+}
+
+export interface TestCase {
+  name: string;
+  sample: boolean;
+  inFile: string;
+  outFile: string;
+}
+
+/** Tests in judging order: samples first, then by file name (01-…, 02-…). */
+export function listTests(id: string): TestCase[] {
+  const dir = path.join(P.problem(id), 'tests');
+  let files: string[];
+  try {
+    files = fs.readdirSync(dir);
+  } catch {
+    return [];
+  }
+  return files
+    .filter((f) => f.endsWith('.in'))
+    .map((f) => f.slice(0, -3))
+    .map((name) => ({
+      name,
+      sample: name.startsWith('sample-'),
+      inFile: path.join(dir, `${name}.in`),
+      outFile: path.join(dir, `${name}.out`),
+    }))
+    .sort((a, b) => Number(b.sample) - Number(a.sample) || a.name.localeCompare(b.name, 'en', { numeric: true }));
+}
+
+export const STARTER_CODE = `#include <bits/stdc++.h>
+using namespace std;
+
+int main() {
+
+    return 0;
+}
+`;
+
+export function readCode(id: string): string {
+  try {
+    return fs.readFileSync(P.workspace(id), 'utf8');
+  } catch {
+    return STARTER_CODE;
+  }
+}

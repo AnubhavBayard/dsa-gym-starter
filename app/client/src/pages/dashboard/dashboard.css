@@ -1,0 +1,197 @@
+/* Dashboard page: the "page: dashboard" block of the final design (app.css), adapted to the React classes. Colours come from tokens only. */
+.view-dashboard { display: flex; flex-direction: column; gap: var(--gap); padding-top: 0; }
+.view-dashboard > * { flex: none; }
+.hero { display: flex; align-items: center; gap: 16px; padding: 14px 16px; }
+.hero-title { display: block; margin-bottom: 6px; font-size: var(--fs-object); font-weight: 600; letter-spacing: -0.01em; }
+.hero-meta { display: flex; gap: 6px; }
+.kpis { display: grid; grid-template-columns: 1.35fr 1fr 1.35fr 0.9fr; }
+.kpi { display: flex; align-items: center; gap: 12px; min-width: 0; padding: 12px 16px; border-left: 1px solid var(--line); }
+.kpi:first-child { border-left: 0; }
+.kpi-fig { display: flex; align-items: baseline; gap: 6px; color: var(--text-2); white-space: nowrap; }
+.kpi-fig b { color: var(--text); font-size: var(--fs-figure); font-weight: 600; line-height: 1.15; letter-spacing: -0.02em; }
+.kpi-label { display: flex; align-items: center; gap: 6px; color: var(--text-3); font-size: var(--fs-label); white-space: nowrap; }
+.kpi-label b { color: var(--text-2); }
+.kpi-side { display: grid; gap: 2px; margin-left: auto; color: var(--text-3); font-size: var(--fs-label); }
+.kpi-side span { display: flex; align-items: center; gap: 6px; }
+.kpi-side b { color: var(--text-2); min-width: 14px; text-align: right; }
+.meter-kpi { width: 96px; height: 6px; margin-left: auto; border-radius: var(--r-cell); }
+/* the week: a dot is filled on a day with any submission (that is what the streak counts) and carries a check on a day with an Accepted */
+.daydots { display: flex; gap: 5px; margin-left: auto; }
+.daydot { display: grid; justify-items: center; gap: 3px; color: var(--text-3); font-size: var(--fs-meta); }
+.daydot i { display: grid; place-items: center; width: 16px; height: 16px; border-radius: 50%; background: var(--heat-0); box-shadow: inset 0 0 0 1px var(--line); color: var(--on-bright); }
+.daydot.is-on i { background: var(--heat-3); box-shadow: none; }
+.daydot i .i { width: 10px; height: 10px; stroke-width: 3; }
+.daydot.is-today i { outline: 1.5px solid var(--accent); outline-offset: 1.5px; }
+.daydot.is-today { color: var(--text); }
+
+.map { display: grid; grid-template-columns: minmax(0, 1fr) 316px; }
+.map-main { padding: 12px 16px 14px; min-width: 0; }
+.stages { display: flex; gap: 18px; }
+.stage { flex: var(--cols) 1 0; min-width: 0; }
+.stage-head { display: grid; grid-template-columns: 24px minmax(0, 1fr); grid-template-rows: 24px auto; align-items: center; align-content: start; gap: 4px 0; margin-bottom: 8px; }
+.stage-ring { position: relative; display: grid; place-items: center; width: 24px; height: 24px; }
+.stage-ring .ring { position: absolute; inset: 0; }
+.stage-ring b { color: var(--text-3); font-size: var(--fs-meta); font-weight: 600; }
+.stage.is-on .stage-ring b { color: var(--text); }
+.stage-head::after { content: ""; grid-area: 1 / 2; margin-right: -18px; border-top: 1.5px dashed var(--line-strong); }
+.stage.is-linked .stage-head::after { border-top: 2px solid var(--heat-3); }
+.stage:last-child .stage-head::after { display: none; }
+.stage-name { grid-column: 1 / 3; font-size: var(--fs-label); font-weight: 600; line-height: 1.25; }
+.stage-count { grid-column: 1 / 3; color: var(--text-3); font-size: var(--fs-label); }
+.stage-tiles { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); gap: 6px; }
+/* a tile: the mastery number, solved / problems, the stale clock, then the name on up to two lines */
+.tile { position: relative; display: grid; align-content: start; gap: 1px; height: 62px; padding: 6px 8px; border-radius: var(--r-control); text-align: left; transition: transform var(--t-fast); }
+.tile:hover { transform: translateY(-1px); }
+.tile-top { display: flex; align-items: center; gap: 5px; height: 22px; }
+.tile-num { font-size: var(--fs-object); font-weight: 600; letter-spacing: -0.02em; }
+.tile-solved { margin-left: auto; font-size: var(--fs-meta); font-weight: 500; }
+.tile-stale { width: 13px; height: 13px; }
+.tile-name { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; font-size: var(--fs-meta); font-weight: 500; line-height: 1.15; }
+.tile.is-never .tile-name { padding-top: 2px; }
+.tile.is-selected { outline: 2px solid var(--accent); outline-offset: 2px; }
+.tile-start { display: inline-flex; align-items: center; gap: 4px; margin-top: 6px; color: var(--text); font-size: var(--fs-meta); font-weight: 600; }
+.tile-start .i { width: 12px; height: 12px; }
+.tile.is-start { background: var(--raised); box-shadow: none; color: var(--text); }
+
+.topic { display: grid; align-content: start; gap: var(--gap); padding: 14px 16px; border-left: 1px solid var(--line); min-width: 0; }
+.topic-info, .topic-list { display: grid; align-content: start; gap: var(--gap); min-width: 0; }
+.topic-head { display: flex; align-items: center; gap: 10px; }
+.topic-head > div { display: grid; flex: 1; min-width: 0; }
+.topic-name { font-size: var(--fs-emph); font-weight: 600; }
+.topic-group { color: var(--text-3); font-size: var(--fs-label); }
+.topic-stats { display: grid; grid-template-columns: repeat(4, auto); justify-content: space-between; gap: 8px; }
+.topic-stats dt { color: var(--text-3); font-size: var(--fs-meta); }
+.topic-stats dd { font-size: var(--fs-title); font-weight: 600; white-space: nowrap; }
+.topic-stats dd span { color: var(--text-3); font-weight: 500; }
+.topic-levels { display: flex; align-items: flex-start; gap: 3px; color: var(--text-3); font-size: var(--fs-meta); }
+.topic-levels > span:first-child { margin-right: auto; line-height: 18px; }
+.lvcol { display: grid; justify-items: center; gap: 2px; }
+.lvcol .cell { width: 32px; height: 18px; } /* "solved/total" */
+.topic-problems { display: grid; border-top: 1px solid var(--line); }
+.topic-problems li { height: 30px; border-bottom: 1px solid var(--line); font-size: var(--fs-label); }
+.topic-problems .t-title { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.topic-problems .num { text-align: right; color: var(--text-2); }
+.topic-foot { display: flex; align-items: center; }
+.more { color: var(--text-3); font-size: var(--fs-label); }
+button.more:hover { color: var(--text); }
+
+.dash-row { display: grid; gap: var(--gap); }
+.dash-row-a, .dash-row-b { grid-template-columns: auto minmax(0, 1fr); }
+.activity, .next, .levels, .mweeks { padding: 12px 16px 14px; }
+/* calendar: fixed 14px cells, never scaled. 26 weeks; 52 when the view is 1400px or wider (the panel is then about 950px, and "work on next" takes the rest) */
+.cal { display: grid; gap: 3px; width: max-content; }
+.cal-row, .cal-months { display: flex; gap: 3px; align-items: center; }
+.cal-months { height: 16px; color: var(--text-3); font-size: var(--fs-meta); }
+.cal-months span { width: 14px; flex: none; white-space: nowrap; }
+.cal-wd, .cal-months span:first-child { width: 30px; flex: none; color: var(--text-3); font-size: var(--fs-meta); }
+.cell.wk-old, .cal-months span.wk-old, .only-52 { display: none; }
+.cal-foot { display: flex; justify-content: flex-end; margin-top: 10px; }
+@container view (min-width: 1400px) { .cell.wk-old { display: inline-grid; } .cal-months span.wk-old { display: inline; } .only-52 { display: inline; } .only-26 { display: none; } }
+.next-row { display: grid; grid-template-columns: 112px minmax(0, 1fr); gap: 8px; padding: 9px 0; border-top: 1px solid var(--line); }
+.next-label { display: grid; grid-template-columns: 14px minmax(0, 1fr); align-content: start; align-items: center; gap: 0 7px; min-height: 26px; color: var(--text-2); font-size: var(--fs-label); }
+.next-label .i { width: 14px; height: 14px; color: var(--text-3); }
+.next-label small { grid-column: 2; color: var(--text-3); }
+.next-chips { display: flex; flex-wrap: wrap; gap: 6px; }
+.lm { display: flex; gap: 28px; }
+.lm-row { display: grid; grid-template-columns: 138px repeat(5, minmax(26px, 40px)); gap: 2px; align-items: center; height: 20px; }
+.lm-row .cell { width: 26px; height: 18px; }
+.lm-name { color: var(--text-2); font-size: var(--fs-label); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+/* never tried: one thin hatched track for the row, not five hatched cells, so an empty gym is not a wall of texture */
+.lm-row.is-untried .lm-name { color: var(--text-3); }
+.lm-never { grid-column: 2 / 7; height: 8px; border-radius: var(--r-cell); }
+.lm-head { color: var(--text-3); font-size: var(--fs-meta); text-align: center; }
+.lm-group { margin: 8px 0 2px; color: var(--text-3); font-size: var(--fs-meta); font-weight: 600; }
+.lm-head + .lm-group { margin-top: 2px; }
+/* mistakes x weeks: the tag sits next to its cells at every width */
+.mm { display: grid; grid-template-columns: minmax(0, 1fr); gap: 2px; width: 100%; }
+.mm-row { display: grid; grid-template-columns: minmax(190px, 260px) 36px repeat(12, minmax(22px, 40px)) 30px 76px; gap: 2px; align-items: center; min-height: 22px; }
+.mm-row .cell { width: 100%; height: 20px; }
+.mm-head { min-height: 16px; color: var(--text-3); font-size: var(--fs-meta); text-align: center; white-space: nowrap; }
+.mm-head span { overflow: visible; }
+.mm-head .is-now { color: var(--text); font-weight: 600; }
+.mm-tag { color: var(--text); font-size: var(--fs-label); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.mm-all { text-align: center; font-weight: 600; }
+.mm-older { color: var(--text-2); font-size: var(--fs-meta); font-weight: 600; text-align: center; }
+.mm-row .verdict { justify-self: start; margin-left: 6px; }
+.sheet > summary { min-height: 46px; gap: 10px; }
+/* under this width the topic detail moves below the map as two columns (figures | its problems), and the paired panels stack */
+@container view (max-width: 1250px) {
+  .map { grid-template-columns: minmax(0, 1fr); }
+  .topic { grid-template-columns: minmax(0, 1fr) minmax(0, 1.15fr); gap: 12px 28px; border-left: 0; border-top: 1px solid var(--line); }
+}
+@container view (max-width: 1000px) {
+  .dash-row-a { grid-template-columns: minmax(0, 1fr); }
+  .kpis { grid-template-columns: 1fr 1fr; }
+  .kpi:nth-child(3) { border-left: 0; }
+  .kpi:nth-child(n + 3) { border-top: 1px solid var(--line); }
+  .stages { gap: 12px; }
+  .stage-head::after { margin-right: -12px; }
+}
+/* a group name may take two lines here: the head keeps one height, so every group's tiles start on the same row */
+@container view (max-width: 1100px) { .stage-head { min-height: 80px; } .stage-name { min-height: 2.5em; } } /* two name lines for every group, so the counts line up too */
+
+
+/* React additions */
+.lm-group-wrap { display: contents; }
+.tp-row { display: grid; grid-template-columns: 12px minmax(0, 1fr) auto 26px; align-items: center; gap: 8px; width: 100%; height: 100%; }
+.tp-row:hover .t-title { color: var(--text); }
+.th-btn { display: inline-flex; align-items: center; color: inherit; font: inherit; }
+.th-btn:hover { color: var(--text); }
+.t-title { color: var(--text); }
+button.t-title:hover { text-decoration: underline; text-underline-offset: 3px; }
+.sheet-empty { padding: 4px 16px 16px; }
+.sheet > summary .btn { z-index: 1; }
+.how { display: grid; gap: 10px; }
+.how dt { color: var(--text-3); font-size: var(--fs-label); }
+.how dd { color: var(--text-2); }
+.dialog:has(.how) { width: 460px; }
+.stamp { margin-right: 2px; }
+.cal-months i { font-style: normal; }
+.panel-head .seg { margin-left: auto; }
+.sheet-scroll { overflow-x: auto; border-top: 1px solid var(--line); scrollbar-width: thin; scrollbar-color: var(--line-strong) transparent; }
+/* a wide "work on next" reads as three columns, one per group */
+.next { container: next / inline-size; }
+@container next (min-width: 900px) {
+  .next-rows { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .next-row { grid-template-columns: minmax(0, 1fr); align-content: start; gap: 8px; padding: 4px 16px 0; border-top: 0; border-left: 1px solid var(--line); }
+  .next-row:first-child { padding-left: 0; border-left: 0; }
+  .next-row:last-child { padding-right: 0; }
+}
+
+/* the two matrices side by side from 1290px: the levels panel is as wide as its content, the mistakes panel takes the rest and its cells may grow a little.
+   From 1500px both stretch, so a wide window has no empty band at the right of either panel. */
+.topic-problems { list-style: none; margin: 0; padding: 0; }
+@container view (max-width: 1290px) { .dash-row-b { grid-template-columns: minmax(0, 1fr); } }
+@container view (min-width: 1291px) { .dash-row-b { grid-template-columns: max-content minmax(0, 1fr); } }
+@container view (min-width: 1500px) { .dash-row-b { grid-template-columns: minmax(0, 1fr) minmax(0, 1.3fr); } }
+.lm-block { flex: 1; min-width: 0; }
+@container view (min-width: 1291px) and (max-width: 1499px) {
+  .lm-block { flex: none; }
+  .lm-row { grid-template-columns: 138px repeat(5, 26px); }
+}
+
+/* calendar width steps: 26 weeks beside "work on next", 40 when it has the row to itself, 52 on a wide view */
+.only-40 { display: none; }
+@container view (max-width: 1000px) {
+  .cell.wk-mid { display: inline-grid; }
+  .cal-months span.wk-mid { display: inline; }
+  .only-40 { display: inline; }
+  .only-26 { display: none; }
+}
+
+/* score sheet: ten columns. Tight padding always; on a narrow view the topic goes (it is in the CSV and the problem opens in Practice) so the score stays in sight */
+.sheet .table :is(th, td) { padding: 0 8px; }
+.sheet .t-title { display: block; max-width: 220px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.sheet .t-num .score { justify-content: flex-end; }
+@container view (max-width: 1250px) {
+  .sheet :is(th, td):nth-child(3) { display: none; }
+  .sheet .t-title { max-width: 170px; }
+}
+button.chip-act:disabled { opacity: 0.45; cursor: default; }
+button.chip-act:disabled:hover { background: transparent; }
+
+/* an empty gym (no submission yet): the never-practised tiles are short ghosts, and the two matrices (his mistakes are the data
+   there is) come before the empty calendar, so the first screen shows data that exists */
+.view-dashboard[data-empty="true"] .tile { height: 42px; }
+.view-dashboard[data-empty="true"] .tile.is-start { height: auto; min-height: 42px; }
+.view-dashboard[data-empty="true"] :is(.dash-row-a, .sheet) { order: 1; }

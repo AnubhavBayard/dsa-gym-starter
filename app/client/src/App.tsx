@@ -1,0 +1,236 @@
+// The frame: navigation rail, top bar (view title, view chips and actions, the timer), the five views, and the global coach dock.
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { api, onMessage } from './api';
+import { Dashboard } from './pages/dashboard/Dashboard';
+import { Learnings } from './pages/learnings/Learnings';
+import { Notes } from './pages/notes/Notes';
+import { Practice } from './pages/practice/Practice';
+import { Problems } from './pages/problems/Problems';
+import { CoachDock, type DockHandle } from './shell/CoachDock';
+import { clamp, DOCK, dockAt, dockMax, isSize, resetLayout, usePane } from './shell/layout';
+import { SHORTCUTS, useShortcuts } from './shell/shortcuts';
+import { ViewBoundary } from './shell/ViewBoundary';
+import { HeaderSlots } from './shell/ViewHeader';
+import { Button, Chip, clock, dayTime, DialogHost, Keys, Level, openDialog, ProblemRefs, Switch, toast, ToastHost, TooltipHost, topicName } from './ui';
+import { Dumbbell, Grid3x3, LayoutPanelLeft, ListChecks, Network, NotebookPen, Settings2, Timer as TimerIcon } from './ui/icons';
+import { useNow } from './util';
+
+export interface ProblemRow {
+  id: string; title: string; topic: string; topics: string[]; level: number; status: string; verdict: string | null;
+  score: number | null; wrong: number; submissions: number; hints: number; reveals: number; firstAcTs: string | null;
+  timeToAcSec: number | null; firstActivity: string | null; lastActivity: string | null; why: string;
+}
+export interface Boot {
+  problems: ProblemRow[];
+  state: { currentProblem: string | null };
+  taxonomy: { topicGroups: { group: string; topics: string[] }[]; mistakeTags: { tag: string; meaning: string }[] };
+  settings: { coachReviews: boolean; scoring: any };
+  coach: { available: boolean; busy: boolean; reason?: string };
+}
+
+export const VIEWS = [
+  { id: 'practice', label: 'Practice', icon: Dumbbell },
+  { id: 'problems', label: 'Problems', icon: ListChecks },
+  { id: 'notes', label: 'Notes', icon: Network },
+  { id: 'dashboard', label: 'Dashboard', icon: Grid3x3 },
+  { id: 'learnings', label: 'Learnings', icon: NotebookPen },
+] as const;
+export type View = (typeof VIEWS)[number]['id'];
+const viewFromHash = (): View => VIEWS.find((v) => location.hash === `#/${v.id}`)?.id ?? 'practice';
+
+/** The app mark: a barbell (chalk plates, blue grips). */
+const MARK = (
+  <svg className="mark" viewBox="0 0 32 32" aria-hidden="true">
+    <rect className="mark-bar" x="4" y="14.5" width="24" height="3" rx="1.5" /><rect className="mark-out" x="5" y="10" width="4" height="12" rx="1.5" />
+    <rect className="mark-in" x="10.5" y="6" width="4.5" height="20" rx="1.5" /><rect className="mark-in" x="17" y="6" width="4.5" height="20" rx="1.5" />
+    <rect className="mark-out" x="23" y="10" width="4" height="12" rx="1.5" />
+  </svg>
+);
+
+/** One chip, one place, always last in the top bar. On Practice: the counter since the problem was first opened.
+ *  Elsewhere: the open problem's name, a link back to Practice, with the counter while under 24 h. Nothing open: a dashed slot.
+ *  Over 24 h, Practice too drops the counter and says how many days ago it was opened. */
+function Timer({ onPractice, title, openedAt }: { onPractice: boolean; title: string | null; openedAt: string | null }) {
+  const now = useNow(1000);
+  if (!title || !openedAt) {
+    return <div className="timer is-empty" data-tip="No problem open" role="img" aria-label="No problem open"><TimerIcon aria-hidden="true" /><span className="dash">–</span></div>;
+  }
+  const sec = Math.max(0, (now - Date.parse(openedAt)) / 1000);
+  const days = Math.floor(sec / 86400);
+  const tip = `${title} · opened ${dayTime(openedAt)}${days ? ` · ${days} d ago` : ''}`;
+  const count = <span className="num">{clock(sec)}</span>;
+  // over 24 h a counter is no use (a 493-hour count reads as broken): say when it was opened, as the other views do
+  if (onPractice) return <div className="timer" data-tip={tip} role="timer" aria-label={`Time on ${title}`}><TimerIcon aria-hidden="true" />{days ? <span className="num">opened {days} d ago</span> : count}</div>;
+  return <a className="timer" href="#/practice" data-tip={tip} aria-label={`${title}: back to Practice`}><TimerIcon aria-hidden="true" /><span className="timer-name">{title}</span>{!days && count}</a>;
+}
+
+function SettingsBody({ reviews, onReviews, close }: { reviews: boolean; onReviews(on: boolean): void; close(): void }) {
+  const [on, setOn] = useState(reviews);
+  const keys: [string, string][] = [
+    ...VIEWS.map((v, i): [string, string] => [v.label, SHORTCUTS.views[i]]), ['Coach dock', SHORTCUTS.dock], ['Hint', SHORTCUTS.hint],
+    ['New problem', SHORTCUTS.newProblem], ['Run', 'Ctrl+Enter'], ['Submit', 'Ctrl+Shift+Enter'], ['Settings', SHORTCUTS.settings],
+  ];
+  return (
+    <>
+      <Switch checked={on} onChange={(v) => { setOn(v); onReviews(v); }} tip="The coach reviews every submission">Auto-review</Switch>
+      <dl className="keys-list">{keys.map(([what, combo]) => <div key={what}><dt>{what}</dt><dd><Keys combo={combo} /></dd></div>)}</dl>
+      <div className="dialog-foot"><Button variant="primary" data-autofocus onClick={close}>Done<Keys combo="Esc" /></Button></div>
+    </>
+  );
+}
+
+export function App() {
+  const [view, setView] = useState<View>(viewFromHash());
+  const [boot, setBoot] = useState<Boot | null>(null);
+  const [error, setError] = useState('');
+  const [current, setCurrent] = useState<string | null>(null);
+  const [openedAt, setOpenedAt] = useState<string | null>(null);
+  const [dataVersion, setDataVersion] = useState(0);
+  const [dockOpen, setDockOpen] = useState(true); // session-only on purpose: the coach is open on every launch
+  const [dockFull, setDockFull] = useState(false); // the coach has the whole window (the main view is closed); session-only too
+  const [dockW, setDockW] = usePane<number | null>(DOCK.key, null, isSize); // null: the design's --dock-w
+  // the dock's limit depends on the window's width: render again when the window is resized (maximised after launch, snapped to half the screen)
+  const [, setWinW] = useState(innerWidth);
+  useEffect(() => {
+    const on = () => setWinW(innerWidth);
+    addEventListener('resize', on);
+    return () => removeEventListener('resize', on);
+  }, []);
+  const dock = useRef<DockHandle>(null);
+  const dragFrom = useRef<number | null | undefined>(undefined); // the dock's stored width when the drag in progress began
+  const [slots, setSlots] = useState<Partial<Record<string, HTMLElement>>>({});  const visited = useRef(new Set<View>()).current;
+  visited.add(view); // in render on purpose: idempotent, and the view mounts in the same render that shows it
+
+  const refresh = useCallback(() => {
+    api<Boot>('GET', 'boot').then(setBoot, (e) => setError(e.message));
+  }, []);
+
+  const go = useCallback((v: View) => {
+    location.hash = `#/${v}`;
+    setView(v);
+    setDockFull(false); // going to a view needs the main view back
+  }, []);
+  const open = useCallback((id: string) => {
+    setCurrent(id);
+    go('practice');
+  }, [go]);
+
+  useEffect(() => {
+    api<Boot>('GET', 'boot').then((b) => {
+      setBoot(b);
+      // home screen: the problem he was on, else the first one not yet solved
+      const known = b.problems.find((p) => p.id === b.state.currentProblem);
+      setCurrent((known ?? b.problems.find((p) => p.status !== 'solved') ?? b.problems[0])?.id ?? null);
+    }, (e) => setError(e.message));
+    const onHash = () => setView(viewFromHash());
+    addEventListener('hashchange', onHash);
+    const off = onMessage((msg) => {
+      if (msg.t === 'changed') {
+        refresh();
+        setDataVersion((v) => v + 1);
+      }
+      if (msg.t === 'new-problem') {
+        // topic and level come with the message since 2026-11-21; an older server sends neither
+        toast({
+          tone: 'info',
+          message: <>New from the coach <b>{msg.title}</b>{msg.topic && <> <Chip>{topicName(msg.topic)}</Chip></>}{msg.level && <> <Level n={msg.level} show="word" /></>}</>,
+          action: { label: 'Open now', run: () => open(msg.id) },
+        });
+      }
+      if (msg.t === 'ws-open') refresh();
+    });
+    return () => {
+      removeEventListener('hashchange', onHash);
+      off();
+    };
+  }, [refresh, open]);
+
+  const setReviews = (on: boolean) => api<{ coachReviews: boolean }>('POST', 'settings', { coachReviews: on }).then(
+    (r) => setBoot((b) => b && { ...b, settings: { ...b.settings, coachReviews: r.coachReviews } }),
+    (e) => toast({ tone: 'error', message: `Could not save the setting: ${e.message}` }),
+  );
+  const settings = () => {
+    if (!boot) return;
+    void openDialog({ title: 'Settings', icon: Settings2, render: (close) => <SettingsBody reviews={boot.settings.coachReviews} onReviews={setReviews} close={() => close(null)} /> });
+  };
+  useShortcuts({
+    view: (i) => go(VIEWS[i].id), toggleDock: () => { setDockOpen((o) => !o); setDockFull(false); }, settings,
+    hint: () => dock.current?.hint(), newProblem: () => dock.current?.newProblem(), // from the collapsed rail too
+  });
+  const refs = useMemo(() => ({ problems: boot?.problems ?? [], open }), [boot, open]);
+  const title = boot?.problems.find((p) => p.id === current)?.title ?? null;
+
+  const reset = () => {
+    resetLayout(); // every usePane value, the dock width included, goes back to its default
+    setDockOpen(true);
+    setDockFull(false);
+  };
+  const slotRef = (id: string) => (el: HTMLElement | null) => {
+    if (el) setSlots((s) => (s[id] === el ? s : { ...s, [id]: el }));
+  };
+
+  if (error && !boot) return <div className="fatal">Cannot reach the DSA Gym server: {error}</div>;
+
+  return (
+    <div className={`app${boot && dockOpen && dockFull ? ' is-coach-full' : ''}`}>
+      <nav className="rail" aria-label="Views">
+        <span className="rail-brand" data-tip="DSA Gym">{MARK}</span>
+        {VIEWS.map((v, i) => (
+          <button key={v.id} type="button" className="rail-item" data-nav={v.id} aria-current={view === v.id ? 'page' : undefined}
+            data-tip={v.label} data-kbd={SHORTCUTS.views[i]} onClick={() => go(v.id)}>
+            <v.icon aria-hidden="true" /><span>{v.label}</span>
+          </button>
+        ))}
+        <span className="rail-space" />
+        <button type="button" className="rail-item" data-action="reset-layout" data-tip="Reset layout: pane sizes back to default" onClick={reset}>
+          <LayoutPanelLeft aria-hidden="true" /><span>Reset</span>
+        </button>
+        <button type="button" className="rail-item" data-action="settings" data-tip="Settings" data-kbd={SHORTCUTS.settings} onClick={settings}>
+          <Settings2 aria-hidden="true" /><span>Settings</span>
+        </button>
+      </nav>
+      <main className="main">
+        <header className="topbar">
+          <h1 className="topbar-title vh-default">{VIEWS.find((v) => v.id === view)!.label}</h1>
+          {VIEWS.map((v) => <div key={v.id} className="vh-slot" hidden={view !== v.id} ref={slotRef(v.id)} />)}
+          <Timer onPractice={view === 'practice'} title={title} openedAt={openedAt} />
+        </header>
+        <HeaderSlots.Provider value={slots}>
+          <ProblemRefs.Provider value={refs}>
+            {!boot ? <div className="views"><div className="view pad muted">Loading…</div></div> : (
+              <div className="views">
+                {/* Practice is always mounted; every other view mounts on its first visit and then stays mounted (hidden),
+                    so a view switch (Ctrl+1..5 works from inside text fields too) never throws away a draft, a filter or a sort .
+                    Each view sits in its own boundary: one that throws shows an error block, and the rail, top bar and coach dock stay */}
+                <div className="view" data-view="practice" hidden={view !== 'practice'}>
+                  <ViewBoundary name="Practice"><Practice boot={boot} problemId={current} visible={view === 'practice'} dataVersion={dataVersion} onOpened={setOpenedAt} onChanged={refresh} onBrowse={() => go('problems')} /></ViewBoundary>
+                </div>
+                {visited.has('problems') && <div className="view" data-view="problems" hidden={view !== 'problems'}><ViewBoundary name="Problems"><Problems boot={boot} current={current} onOpen={open} /></ViewBoundary></div>}
+                {visited.has('notes') && <div className="view" data-view="notes" hidden={view !== 'notes'}><ViewBoundary name="Notes"><Notes dataVersion={dataVersion} /></ViewBoundary></div>}
+                {visited.has('dashboard') && <div className="view" data-view="dashboard" hidden={view !== 'dashboard'}><ViewBoundary name="Dashboard"><Dashboard dataVersion={dataVersion} current={current} /></ViewBoundary></div>}
+                {visited.has('learnings') && <div className="view" data-view="learnings" hidden={view !== 'learnings'}><ViewBoundary name="Learnings"><Learnings dataVersion={dataVersion} /></ViewBoundary></div>}
+              </div>
+            )}
+          </ProblemRefs.Provider>
+        </HeaderSlots.Provider>
+      </main>
+      {boot && (
+        <CoachDock ref={dock} boot={boot} open={dockOpen} full={dockOpen && dockFull} width={dockW === null ? null : Math.min(dockW, dockMax())} reviews={boot.settings.coachReviews}
+          onToggle={() => { setDockOpen((o) => !o); setDockFull(false); }} onFull={() => setDockFull((f) => !f)} onReviews={(on) => void setReviews(on)}
+          onResize={(d) => { setDockFull(false); setDockW((w) => clamp((w ?? document.querySelector('.dock')?.getBoundingClientRect().width ?? DOCK.min) + d, DOCK.min, dockMax())); }}
+          onResizeTo={(x) => {
+            if (dragFrom.current === undefined) dragFrom.current = dockW; // a drag begins
+            const to = dockAt(x);
+            setDockFull(to === 'full');
+            if (typeof to === 'number') return setDockW(to);
+            setDockW(dragFrom.current); // closed or collapsed by this drag: the width from before it is the one to come back to
+            if (to === 'collapsed') { setDockOpen(false); dragFrom.current = undefined; } // the divider goes with the open dock, so the drag ends here
+          }}
+          onResizeEnd={() => { dragFrom.current = undefined; }} />
+      )}
+      <DialogHost />
+      <ToastHost />
+      <TooltipHost />
+    </div>
+  );
+}

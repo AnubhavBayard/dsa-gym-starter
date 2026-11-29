@@ -1,0 +1,61 @@
+/* Problems page. Rules copied from the final design's app.css ("page: problems"), adapted to the React classes. */
+.view-problems { display: flex; flex-direction: column; gap: 12px; }
+.resume-row { display: grid; grid-template-columns: minmax(0, 1fr) 250px; gap: 12px; flex: none; }
+.resume-row.is-solo { grid-template-columns: minmax(0, 1fr); }
+.resume { display: flex; align-items: center; gap: 16px; padding: 14px 16px; }
+.resume-main { display: grid; gap: 8px; flex: 1 1 260px; min-width: 0; } /* basis, not auto: a long title shrinks and clamps, it cannot push the side column out */
+.resume-title { font-size: var(--fs-object); font-weight: 600; letter-spacing: -0.01em; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; overflow-wrap: anywhere; }
+.resume-meta { display: flex; flex-wrap: wrap; gap: 6px; }
+.resume-tests { display: flex; align-items: center; gap: 10px; color: var(--text-2); font-size: var(--fs-label); white-space: nowrap; }
+.segbar { display: inline-flex; gap: 2px; }
+.segbar i { width: 14px; height: 6px; border-radius: var(--r-bar); background: var(--heat-0); box-shadow: inset 0 0 0 1px var(--line); }
+.segbar i.on { background: var(--heat-3); box-shadow: none; }
+.resume-side { display: grid; gap: 12px; justify-items: end; flex: 0 1 auto; min-width: 0; margin-left: auto; }
+.also { display: flex; flex-wrap: wrap; justify-content: flex-end; align-items: center; gap: 6px; color: var(--text-3); font-size: var(--fs-label); }
+.bylevel { display: grid; gap: 5px; align-content: center; padding: 12px 16px; }
+.bylevel .panel-title { margin-bottom: 3px; }
+.bylevel-row { display: grid; grid-template-columns: 20px minmax(0, 1fr) 38px; align-items: center; gap: 8px; color: var(--text-2); font-size: var(--fs-label); }
+.bylevel-row span:last-child { text-align: right; }
+.filters { display: flex; align-items: center; gap: 8px; flex: none; }
+.statuschips { display: flex; flex-wrap: wrap; gap: 6px; }
+/* a status filter: the kit's toggle chip at 28px and pill-shaped, with its count */
+.chip.fchip { height: 28px; gap: 7px; padding: 0 10px; border-radius: var(--r-pill); font-weight: 500; }
+.fchip .num { color: var(--text-3); }
+.chip-pick.fchip.is-on .num { color: inherit; }
+.table-panel { flex: none; overflow: hidden; }
+.empty-actions { display: flex; gap: 8px; }
+.fchip:disabled { opacity: 0.45; cursor: default; }
+.coverage { display: grid; gap: 10px; padding: 12px 16px; flex: none; }
+.coverage-head { display: flex; align-items: center; justify-content: space-between; }
+.coverage-group { display: grid; grid-template-columns: 150px minmax(0, 1fr); align-items: start; gap: 12px; }
+.coverage-name { color: var(--text-3); font-size: var(--fs-label); line-height: 22px; }
+.coverage-chips { display: flex; flex-wrap: wrap; gap: 6px; }
+.coverage-chips .num { color: var(--text-3); margin-left: 4px; }
+.coverage-chips .is-on .num { color: inherit; }
+/* a problem with no score shows a bare dash, like the design; the hidden track keeps the dash at the same x */
+.problems-table .score .meter:empty { visibility: hidden; }
+
+/* the table: the title column takes the slack and truncates; every other column keeps its width */
+.problems-table .t-problem { width: 100%; max-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.problems-table tr.clickable:hover td { cursor: pointer; }
+.problems-table tr.is-current td:first-child { box-shadow: inset 2px 0 0 var(--accent); }
+.th-sort { display: inline-flex; align-items: center; gap: 4px; height: 100%; color: inherit; font: inherit; }
+.th-sort:hover, .th-sort.sorted { color: var(--text); }
+.th-sort .flip { transform: scaleY(-1); }
+.row-open { color: inherit; font: inherit; text-align: left; max-width: 100%; overflow: hidden; text-overflow: ellipsis; }
+
+@container view (max-width: 880px) {
+  .resume-row { grid-template-columns: minmax(0, 1fr); }
+  .bylevel { display: none; }
+  .resume { flex-wrap: wrap; }
+}
+/* a wide view: hints and time to AC use the room, and the title column stops at a third so the facts stay near it (narrower, the title takes the slack) */
+.problems-table :is(th:nth-child(7), th:nth-child(8), td[data-col=hints], td[data-col=time]) { display: none; }
+@container view (min-width: 1300px) {
+  .problems-table :is(th:nth-child(7), th:nth-child(8), td[data-col=hints], td[data-col=time]) { display: table-cell; }
+  .problems-table .t-problem { width: 34%; }
+}
+/* a narrow view: the topic column goes, so the title keeps room (the topic filter and the chip in Practice still carry it) */
+@container view (max-width: 760px) { .problems-table :is(th:nth-child(3), td[data-col=topic]) { display: none; } }
+/* a big window: the same grid, with the side panel a little wider so the level bars stay readable */
+@container view (min-width: 1500px) { .resume-row { grid-template-columns: minmax(0, 1fr) 300px; } }

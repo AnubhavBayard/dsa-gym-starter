@@ -1,0 +1,121 @@
+{
+  "topicGroups": [
+    {
+      "group": "Foundations",
+      "topics": [
+        "arrays",
+        "strings",
+        "math-basics",
+        "sorting",
+        "recursion"
+      ]
+    },
+    {
+      "group": "Techniques",
+      "topics": [
+        "hashing",
+        "two-pointers",
+        "sliding-window",
+        "prefix-sums",
+        "binary-search",
+        "binary-search-on-answer",
+        "greedy",
+        "bit-manipulation",
+        "backtracking"
+      ]
+    },
+    {
+      "group": "Data structures",
+      "topics": [
+        "stack",
+        "queue-deque",
+        "linked-list",
+        "heap",
+        "trees",
+        "bst",
+        "tries"
+      ]
+    },
+    {
+      "group": "Graphs",
+      "topics": [
+        "graph-traversal",
+        "shortest-paths",
+        "dsu"
+      ]
+    },
+    {
+      "group": "Dynamic programming",
+      "topics": [
+        "dp-1d",
+        "dp-2d"
+      ]
+    }
+  ],
+  "mistakeTags": [
+    {
+      "tag": "missing-braces",
+      "meaning": "A statement meant to be inside an `if` or loop is outside it"
+    },
+    {
+      "tag": "uninitialised-variable",
+      "meaning": "Read before any value was assigned"
+    },
+    {
+      "tag": "input-not-read",
+      "meaning": "Input read wrongly or not at all"
+    },
+    {
+      "tag": "output-format",
+      "meaning": "Right answer, wrong format"
+    },
+    {
+      "tag": "return-instead-of-print",
+      "meaning": "Returned the answer from `main` instead of printing it"
+    },
+    {
+      "tag": "vector-sized-then-push_back",
+      "meaning": "Sized a vector and then appended to it"
+    },
+    {
+      "tag": "container-misuse",
+      "meaning": "Wrong mental model of a container"
+    },
+    {
+      "tag": "integer-division",
+      "meaning": "int / int where a decimal result was needed"
+    },
+    {
+      "tag": "int-overflow",
+      "meaning": "Value exceeds `int`"
+    },
+    {
+      "tag": "off-by-one",
+      "meaning": "Loop bound or index one too far or too short"
+    },
+    {
+      "tag": "binary-search-bounds",
+      "meaning": "Wrong `lo`/`hi` update or loop condition"
+    },
+    {
+      "tag": "edge-case-missed",
+      "meaning": "N = 1, single occurrence, absent target, all equal"
+    },
+    {
+      "tag": "wrong-condition",
+      "meaning": "Comparison or boolean logic is wrong"
+    },
+    {
+      "tag": "precondition-ignored",
+      "meaning": "Relied on something the statement does not promise, or ignored something it does"
+    },
+    {
+      "tag": "too-slow",
+      "meaning": "Correct, but exceeds the time limit"
+    },
+    {
+      "tag": "wrong-approach",
+      "meaning": "The idea itself does not solve the problem"
+    }
+  ]
+}

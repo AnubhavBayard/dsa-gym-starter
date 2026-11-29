@@ -1,0 +1,18 @@
+{
+  "id": "p0001-find-in-sorted",
+  "title": "Find in Sorted",
+  "topics": [
+    "binary-search"
+  ],
+  "level": 1,
+  "timeLimitMs": 1000,
+  "memoryLimitMb": 256,
+  "checker": "tokens",
+  "targets": [
+    "binary-search-bounds",
+    "edge-case-missed"
+  ],
+  "why": "Binary search, typed from memory. This is the basic search.",
+  "createdAt": "2026-11-20T10:52:07+05:30",
+  "status": "draft"
+}

@@ -1,0 +1,50 @@
+---
+name: gym-review
+description: Review one of the student's submissions. Use when a submission comes in, when the app sends /gym-review, or when he asks how his code is. Argument is the submission number; default is the latest.
+argument-hint: "[submission number]"
+---
+
+# Review a submission
+
+Submission: `$ARGUMENTS`. If empty, use the latest one (`gym state` shows its number).
+
+If he pasted code into the chat and asks about it (a problem from outside the app, or code that is not a submission), review THAT code in chat: the bug and its line first, then the reason, as a pointer he can act on. No `gym show`, no `gym log-review`. Record what you learn the way CLAUDE.md says under "Problems from outside the app", and stop: the steps below are for submissions.
+
+## 1. Look
+
+1. `gym show <n>`: verdict, failing tests, the path of the code snapshot, his output on the first failing test, and any sanitizer report.
+2. Read the code snapshot at that path. Review that snapshot, not the editor file, which may have changed since.
+3. If it failed, read the first failing test's `.in` and `.out`. If you are unsure why it fails, check with `gym run <problem> --input <file>` before saying anything. The judge's verdict is ground truth.
+
+## 2a. Not accepted: a pointer, not a fix
+
+At most three lines. Say where to look (line numbers) and what kind of mistake it is, as a question. Example: "Lines 21-22: which statements belong to the `if`?" Do not write the corrected code. A test `gym show` marks `HIDDEN, not revealed` is for you only: never name its input, its size or its case ("try n = 1", "a 1-element array", "a value at the end"), here or in the review note. If he should trace something, take a sample.
+
+If he then asks for the answer, follow "What you give him is recorded" in CLAUDE.md.
+
+A compile error: point at the line and say what the compiler means in plain words.
+
+## 2b. Accepted
+
+At most eight lines (this message may go past the 5-line limit in CLAUDE.md):
+1. What was good, in one line, only if something was.
+2. Up to three improvements, most important first, one line each.
+3. One other method worth knowing, in a sentence or two.
+
+He asks for exactly this after solving. Be honest: do not pad it with praise.
+
+## 3. Record (every review)
+
+1. `gym log-mistake <n> <tag> --kind bug|concept|style --note '<what happened, with the line>'` once for each mistake actually visible in the code. Tags come from `gym tags`. If none fits, add one with `gym add-tag mistake <tag> "<meaning>"`. Do not log a mistake you cannot point to in the code.
+2. `gym log-review <n> --note '<one or two lines>'`. He sees this note in the Submissions tab, so for a failed submission it must be a pointer, not the fix.
+3. Update learnings.md in place:
+   - A repeated mistake: Seen +1 and Last seen = today, only if `gym log-mistake` logged it (not when it says "already logged"). Keep "What happened" to one or two sentences: rewrite it to include the new case, don't append.
+   - A new mistake: one new row.
+   - Concepts so far: set the status. `practised` once he has typed it in his own code; `solid` after two clean solves (score 80 or more) of problems that use it.
+   - Next focus: it is his plan, not a log of this review. Change at most one item per review, and only when he has met it (a clean solve that uses it) or an active mistake showed up a second time this session. Never drop an item that comes from "How he wants to be taught" or from what he said he wants. At most 3 items, each at most 14 words, never a hidden-test case.
+   - "Last updated": today's date.
+4. Run `gym check-learnings` and fix anything it reports.
+
+## 4. Name the pattern
+
+If a mistake is one of his active mistakes in learnings.md, say its tag exactly as written there, in backticks: "This is `missing-braces` again."

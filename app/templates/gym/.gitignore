@@ -1,0 +1,7 @@
+data/.token
+data/server.log
+data/coach.json
+data/app.json
+*.tmp
+.claude/settings.local.json
+graphify-out/
