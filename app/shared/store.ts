@@ -130,6 +130,7 @@ export interface Config {
   profile: { name: string };
   agent: AgentId; // which CLI runs in the coach dock (shared/agent.ts)
   agentCommand: string; // agent 'other': a command line, split into argv and run without a shell
+  openrouterModel: string; // with an OpenRouter key (shared/openrouter.ts): the model slug, '' = the agent's default
 }
 
 export const DEFAULT_CONFIG: Config = {
@@ -163,6 +164,7 @@ export const DEFAULT_CONFIG: Config = {
   profile: { name: '' },
   agent: 'claude',
   agentCommand: '',
+  openrouterModel: '',
 };
 
 // ---- file helpers ----------------------------------------------------------

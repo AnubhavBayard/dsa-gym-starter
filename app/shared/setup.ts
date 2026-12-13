@@ -1,7 +1,9 @@
 // First run: who the gym is for, which outside platforms to read, which agent runs in the dock. One screen, once per
 // gym; the answers live in config.json (`setupDone`, `profile`, `platforms`, `agent`, `agentCommand`).
 import { AGENTS, isAgentId, onPath, splitArgv } from './agent';
+import { KEY_SHAPE, MODEL_SHAPE, keyHint, saveOpenRouterKey } from './openrouter';
 import { PLATFORMS } from './outside';
+import { repoSlug } from './updates';
 import { loadConfig, P, readJson, writeJson, type AgentId } from './store';
 
 const HANDLE = /^[\w.\-@]{1,64}$/;
@@ -20,7 +22,11 @@ export function reopenUnansweredSetup(): boolean {
   return true;
 }
 
-export interface SetupAnswers { name: string; platforms: Record<string, string>; agent: AgentId; agentCommand: string }
+/** `openrouterKey`: a new key, null to delete the saved one, undefined to leave it as it is. */
+export interface SetupAnswers {
+  name: string; platforms: Record<string, string>; agent: AgentId; agentCommand: string;
+  openrouterKey?: string | null; openrouterModel: string;
+}
 
 /** Checks what the screen sent; throws a message fit for the screen. A platform with no handle is left out (not linked). */
 export function checkSetup(body: any, pathVar: string): SetupAnswers {
@@ -46,12 +52,23 @@ export function checkSetup(body: any, pathVar: string): SetupAnswers {
     }
     if (!onPath(argv[0], pathVar)) throw new Error(`Command: "${argv[0]}" was not found on this computer`);
   }
-  return { name, platforms, agent: body.agent, agentCommand };
+  // The key is never put in a message: a mistyped one must not land in a toast or a log.
+  let openrouterKey: string | null | undefined;
+  if (body?.openrouterRemove === true) openrouterKey = null;
+  else {
+    const key = typeof body?.openrouterKey === 'string' ? body.openrouterKey.trim() : '';
+    if (key && !KEY_SHAPE.test(key)) throw new Error('OpenRouter key: that is not an OpenRouter key (they start with sk-or-)');
+    if (key) openrouterKey = key;
+  }
+  const openrouterModel = String(body?.openrouterModel ?? '').trim();
+  if (openrouterModel && !MODEL_SHAPE.test(openrouterModel)) throw new Error('OpenRouter model: a slug such as openai/gpt-5 or ~anthropic/claude-sonnet-latest');
+  return { name, platforms, agent: body.agent, agentCommand, openrouterModel, ...(openrouterKey !== undefined && { openrouterKey }) };
 }
 
 /** Writes the answers and marks the gym set up. A handle left out is removed from config.json. */
 export function saveSetup(a: SetupAnswers): void {
-  patch({ setupDone: true, profile: { name: a.name }, platforms: a.platforms, agent: a.agent, agentCommand: a.agentCommand });
+  if (a.openrouterKey !== undefined) saveOpenRouterKey(a.openrouterKey);
+  patch({ setupDone: true, profile: { name: a.name }, platforms: a.platforms, agent: a.agent, agentCommand: a.agentCommand, openrouterModel: a.openrouterModel });
 }
 
 /** What the screen needs: the answers so far, the platforms the app reads, and which agents are installed. */
@@ -62,6 +79,9 @@ export function setupInfo(pathVar: string) {
     name: c.profile.name,
     agent: c.agent,
     agentCommand: c.agentCommand,
+    openrouter: keyHint(), // never the key itself
+    openrouterModel: c.openrouterModel,
+    phoneUrl: repoSlug() ? `https://github.com/${repoSlug()}/releases/latest` : null, // the phone app's .apk
     platforms: PLATFORMS.map(({ id, name }) => ({ id, name, handle: typeof c.platforms[id] === 'string' ? c.platforms[id] : '' })),
     agents: AGENTS.map((a) => ({
       id: a.id,

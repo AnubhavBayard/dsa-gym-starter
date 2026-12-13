@@ -91,6 +91,7 @@ const PATTERNS = [
   { label: 'JWT / session token', re: /eyJ[\w-]{10,}\.eyJ[\w-]{10,}\.[\w-]{10,}/ },
   { label: 'GitHub token', re: /\bgh[pousr]_[A-Za-z0-9]{30,}/ },
   { label: 'Anthropic key', re: /\bsk-ant-[\w-]{20,}/ },
+  { label: 'OpenRouter key', re: /\bsk-or-[\w-]{20,}/ },
 ];
 const escape = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 

@@ -6,6 +6,7 @@ import path from 'node:path';
 import type { WebSocket } from 'ws';
 import type { IPty } from 'node-pty';
 import { agentLaunch, plainText } from '../shared/agent';
+import { openRouterEnv, readOpenRouterKey } from '../shared/openrouter';
 import { weekText, weeksToSummarize, writeWeek } from '../shared/chats';
 import { APP_DIR, GYM_DIR, P, isoLocal, loadCoachState, loadConfig, localDay, readJson, writeJson } from '../shared/store';
 import type { CoachApi } from './index';
@@ -45,6 +46,9 @@ export function coachEnv(): Record<string, string> {
     delete env.ANTHROPIC_AUTH_TOKEN;
   }
   for (const k of PARENT_SESSION_VARS) delete env[k];
+  // A saved OpenRouter key sends Claude Code (coach, tabs, week summaries) and Codex to OpenRouter, billed to that key.
+  const orKey = readOpenRouterKey();
+  if (orKey) Object.assign(env, openRouterEnv(orKey, config.openrouterModel));
   // ~/.local/bin: where graphify lives; the app grid's PATH may not have it.
   env.PATH = [path.join(GYM_DIR, 'bin'), path.dirname(process.execPath), env.PATH || '/usr/local/bin:/usr/bin:/bin', path.join(os.homedir(), '.local', 'bin')].join(':');
   env.TERM = 'xterm-256color';
@@ -147,7 +151,7 @@ export function startCoach(opts: { broadcast(msg: object): void }): CoachApi {
     const config = loadConfig();
     let launch;
     try {
-      launch = agentLaunch(config);
+      launch = agentLaunch(config, !!readOpenRouterKey());
     } catch (e: any) {
       term = null;
       output(`\r\nCould not read the agent command: ${e.message}. Fix it in Settings.\r\n`);
@@ -336,7 +340,7 @@ export function startCoach(opts: { broadcast(msg: object): void }): CoachApi {
 
 /** Fallback when the embedded pane cannot work: an external terminal in gym/. */
 export function openExternalTerminal(): void {
-  const { command, args } = agentLaunch(loadConfig());
+  const { command, args } = agentLaunch(loadConfig(), !!readOpenRouterKey());
   spawnProcess('gnome-terminal', [`--working-directory=${GYM_DIR}`, '--', command, ...args], {
     env: coachEnv(),
     detached: true,

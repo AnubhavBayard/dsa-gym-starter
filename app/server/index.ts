@@ -332,7 +332,8 @@ const routes: [string, RegExp, Handler][] = [
       throw new HttpError(400, e.message);
     }
     saveSetup(answers);
-    const changed = answers.agent !== before.agent || answers.agentCommand !== before.agentCommand;
+    const changed = answers.agent !== before.agent || answers.agentCommand !== before.agentCommand
+      || answers.openrouterKey !== undefined || answers.openrouterModel !== before.openrouterModel;
     if (!before.setupDone) {
       // the first message below is the greeting: the daily one would only repeat it
       writeJson(P.data('app.json'), { ...readJson<object>(P.data('app.json'), {}), lastGreetDay: localDay(new Date()) });

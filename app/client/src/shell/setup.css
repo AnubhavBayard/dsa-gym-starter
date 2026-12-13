@@ -24,3 +24,13 @@
 .setup-other { flex-basis: 100%; width: auto; margin-left: 24px; flex: 1 1 100%; }
 dialog.dialog:has(.setup-form) { width: 480px; max-width: 94vw; }
 dialog.dialog .setup-form { max-height: 70vh; overflow: auto; padding-right: 2px; }
+
+.setup-key-saved { display: flex; align-items: center; gap: 8px; color: var(--text-2); }
+.setup-key-saved > span { flex: 1; min-width: 0; }
+.setup-key-saved code, .setup-steps code { font-family: var(--mono); font-size: var(--fs-label); }
+.setup-key-saved :is(.i, .lucide) { color: var(--text-3); flex: none; }
+.setup-note { margin-left: 0; }
+.setup-phone h2 { margin: 0 0 6px; font-size: inherit; font-weight: inherit; }
+.setup-phone-row { display: grid; grid-template-columns: 120px minmax(0, 1fr); gap: 14px; align-items: center; }
+.setup-qr { width: 120px; height: 120px; border-radius: var(--r-control); display: block; }
+.setup-steps { margin: 0; padding-left: 18px; display: grid; gap: 4px; color: var(--text-2); font-size: var(--fs-meta); }

@@ -2,6 +2,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import type { AgentId, Config } from './store';
+import { codexOpenRouterArgs } from './openrouter';
 
 /** `pkg`: the npm package (each name checked with `npm view <pkg> version`, 2026-12-13). */
 export const AGENTS: readonly { id: AgentId; name: string; command: string; pkg: string }[] = [
@@ -53,8 +54,9 @@ export function splitArgv(line: string): string[] {
 
 /** What to spawn for the dock. Claude Code: exactly what the app always ran (the command and `coachArgs` of config.json;
  *  the caller adds --model, --continue and the greeting). The others run in the gym folder with their own defaults. */
-export function agentLaunch(config: Pick<Config, 'agent' | 'agentCommand' | 'coachCommand' | 'coachArgs' | 'paths'>): { command: string; args: string[]; claude: boolean } {
-  if (config.agent === 'codex' || config.agent === 'gemini') return { command: config.agent, args: [], claude: false };
+export function agentLaunch(config: Pick<Config, 'agent' | 'agentCommand' | 'coachCommand' | 'coachArgs' | 'paths' | 'openrouterModel'>, openrouter = false): { command: string; args: string[]; claude: boolean } {
+  if (config.agent === 'codex') return { command: 'codex', args: openrouter ? codexOpenRouterArgs(config.openrouterModel) : [], claude: false };
+  if (config.agent === 'gemini') return { command: 'gemini', args: [], claude: false }; // Gemini CLI has no OpenRouter setting
   if (config.agent === 'other') {
     const [command, ...args] = splitArgv(config.agentCommand);
     return { command, args, claude: false };

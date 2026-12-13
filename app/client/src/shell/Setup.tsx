@@ -1,15 +1,51 @@
 // First run (once per gym) and the "Profile and agent" dialog in Settings: a name, a handle for each outside platform
-// (blank = not linked) and the agent that runs in the coach dock. Saving goes to POST /api/setup (shared/setup.ts).
-import { useEffect, useState } from 'react';
+// (blank = not linked), the agent that runs in the coach dock, an optional OpenRouter key, and the phone app's link as a
+// QR code. Saving goes to POST /api/setup (shared/setup.ts). The key is sent once and never comes back: only its last four.
+import { useEffect, useMemo, useState } from 'react';
+import { encode } from 'uqr';
 import { api } from '../api';
 import { Button, Chip, IconButton, PlatformIcon, toast } from '../ui';
-import { Check, CircleAlert, CircleCheck, Copy, Dumbbell } from '../ui/icons';
+import { Check, CircleAlert, CircleCheck, Copy, Dumbbell, Lock, Trash2 } from '../ui/icons';
 import './setup.css';
 
 export interface SetupInfo {
   done: boolean; name: string; agent: string; agentCommand: string;
   platforms: { id: string; name: string; handle: string }[];
   agents: { id: string; name: string; installed: boolean | null; install: string | null }[];
+  openrouter: { set: boolean; hint: string }; openrouterModel: string;
+  phoneUrl: string | null;
+}
+
+/** A QR code of `text`, drawn as one SVG path (uqr's matrix, quiet zone included). */
+function Qr({ text }: { text: string }) {
+  const { size, d } = useMemo(() => {
+    const q = encode(text, { ecc: 'M', border: 2 });
+    let d = '';
+    q.data.forEach((row, y) => row.forEach((on, x) => { if (on) d += `M${x} ${y}h1v1h-1z`; }));
+    return { size: q.size, d };
+  }, [text]);
+  return (
+    <svg className="setup-qr" viewBox={`0 0 ${size} ${size}`} role="img" aria-label={`QR code: ${text}`} shapeRendering="crispEdges">
+      <rect width={size} height={size} fill="#fff" /><path d={d} fill="#000" />
+    </svg>
+  );
+}
+
+/** The phone app: scan with the phone, download the .apk, install it. */
+function PhoneApp({ url }: { url: string }) {
+  return (
+    <section className="setup-group setup-phone" aria-labelledby="setup-phone-title" data-section="phone">
+      <h2 id="setup-phone-title" className="field-label">Phone app <span className="setup-soft">Android, optional: an alarm before each contest.</span></h2>
+      <div className="setup-phone-row">
+        <Qr text={url} />
+        <ol className="setup-steps">
+          <li>Scan this with the phone's camera, or open <a href={url} target="_blank" rel="noreferrer">the release page</a> on it.</li>
+          <li>Under Assets, tap the <code>.apk</code> file, then open the download.</li>
+          <li>Allow the browser to install apps, tap Install, and allow notifications in the app.</li>
+        </ol>
+      </div>
+    </section>
+  );
 }
 
 function Copyable({ text }: { text: string }) {
@@ -30,6 +66,9 @@ export function SetupForm({ info, first, onSaved, onCancel }: { info: SetupInfo;
   const [handles, setHandles] = useState(() => Object.fromEntries(info.platforms.map((p) => [p.id, p.handle])));
   const [agent, setAgent] = useState(info.agent);
   const [command, setCommand] = useState(info.agentCommand);
+  const [orKey, setOrKey] = useState('');
+  const [orRemove, setOrRemove] = useState(false);
+  const [orModel, setOrModel] = useState(info.openrouterModel);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
 
@@ -37,8 +76,8 @@ export function SetupForm({ info, first, onSaved, onCancel }: { info: SetupInfo;
     e.preventDefault();
     setBusy(true);
     setError('');
-    api<SetupInfo>('POST', 'setup', { name, platforms: handles, agent, agentCommand: command }).then(
-      (saved) => { setBusy(false); onSaved(saved); },
+    api<SetupInfo>('POST', 'setup', { name, platforms: handles, agent, agentCommand: command, openrouterKey: orKey, openrouterRemove: orRemove, openrouterModel: orModel }).then(
+      (saved) => { setBusy(false); setOrKey(''); setOrRemove(false); onSaved(saved); },
       (err) => { setBusy(false); setError(err.message); },
     );
   };
@@ -76,6 +115,30 @@ export function SetupForm({ info, first, onSaved, onCancel }: { info: SetupInfo;
           </label>
         ))}
       </fieldset>
+
+      <fieldset className="setup-group" data-section="openrouter">
+        <legend className="field-label">OpenRouter <span className="setup-soft">Optional. Claude Code and Codex then run on OpenRouter, billed to this key.</span></legend>
+        {info.openrouter.set && !orRemove ? (
+          <div className="setup-key-saved">
+            <Lock aria-hidden="true" /><span>Key saved, ends in <code>{info.openrouter.hint}</code>. Paste a new one below to replace it.</span>
+            <IconButton icon={Trash2} label="Remove the key" size="sm" data-action="openrouter-remove" onClick={() => { setOrRemove(true); setOrKey(''); }} />
+          </div>
+        ) : orRemove ? (
+          <div className="setup-key-saved"><span>The key will be deleted when you save.</span><Button onClick={() => setOrRemove(false)}>Keep it</Button></div>
+        ) : null}
+        {!orRemove && (
+          <input className="field" type="password" name="openrouter-key" value={orKey} placeholder={info.openrouter.set ? 'New key (optional)' : 'sk-or-… (optional)'}
+            autoComplete="off" spellCheck={false} aria-label="OpenRouter API key" onChange={(e) => setOrKey(e.target.value)} />
+        )}
+        <input className="field" name="openrouter-model" value={orModel} maxLength={110} spellCheck={false} autoComplete="off" aria-label="OpenRouter model"
+          placeholder="Model, blank for the default (e.g. ~anthropic/claude-sonnet-latest)" onChange={(e) => setOrModel(e.target.value)} />
+        <span className="setup-soft setup-note">
+          Get a key at <a href="https://openrouter.ai/settings/keys" target="_blank" rel="noreferrer">openrouter.ai/settings/keys</a>. It is kept in a file only
+          your user can read, outside the gym folder, and is never shown again. Gemini CLI cannot use it.
+        </span>
+      </fieldset>
+
+      {info.phoneUrl && <PhoneApp url={info.phoneUrl} />}
 
       {error && <span className="field-error" role="alert"><CircleAlert aria-hidden="true" />{error}</span>}
       <div className="dialog-foot">

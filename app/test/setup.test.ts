@@ -34,7 +34,7 @@ test('a gym an older version marked set up without asking gets the screen again,
   assert.equal(reopenUnansweredSetup(), false, 'once');
 
   // answered on the screen: never asked again
-  saveSetup({ name: '', platforms: {}, agent: 'claude', agentCommand: '' });
+  saveSetup({ name: '', platforms: {}, agent: 'claude', agentCommand: '', openrouterModel: '' });
   assert.equal(reopenUnansweredSetup(), false);
   assert.equal(loadConfig().setupDone, true);
 
@@ -90,7 +90,7 @@ test('onPath finds an executable file, not a directory or a plain file', () => {
 test('setup answers: empty handles are left out, bad ones and bad commands are refused', () => {
   const bin = path.join(GYM_DIR, 'fakebin');
   const ok = checkSetup({ name: '  Asha\n Rao ', platforms: { leetcode: ' asha_r ', codeforces: '', codechef: '   ', nope: 'x' }, agent: 'codex' }, bin);
-  assert.deepEqual(ok, { name: 'Asha Rao', platforms: { leetcode: 'asha_r' }, agent: 'codex', agentCommand: '' });
+  assert.deepEqual(ok, { name: 'Asha Rao', platforms: { leetcode: 'asha_r' }, agent: 'codex', agentCommand: '', openrouterModel: '' });
   assert.deepEqual(checkSetup({ name: '', platforms: {}, agent: 'claude', agentCommand: 'ignored' }, bin).platforms, {}, 'every handle skipped is fine');
   assert.equal(checkSetup({ agent: 'claude' }, bin).agentCommand, '');
   assert.throws(() => checkSetup({ agent: 'vim' }, bin), /agent/);
@@ -104,7 +104,7 @@ test('setup answers: empty handles are left out, bad ones and bad commands are r
 
 test('saving the answers marks the gym set up, drops unlinked handles, and the info lists installed agents', () => {
   writeJson(P.config(), { ...DEFAULT_CONFIG, platforms: { leetcode: 'old', codechef: 'gone' }, port: 4999 });
-  saveSetup({ name: 'Asha', platforms: { leetcode: 'new' }, agent: 'gemini', agentCommand: '' });
+  saveSetup({ name: 'Asha', platforms: { leetcode: 'new' }, agent: 'gemini', agentCommand: '', openrouterModel: '' });
   const c = loadConfig();
   assert.deepEqual([c.setupDone, c.profile.name, c.platforms, c.agent, c.port], [true, 'Asha', { leetcode: 'new' }, 'gemini', 4999]);
   const info = setupInfo(path.join(GYM_DIR, 'fakebin'));
