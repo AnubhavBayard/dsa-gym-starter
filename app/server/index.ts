@@ -21,7 +21,7 @@ import { NoteConflict, checkDoc, parseNotes, deleteNotes, listNoteTopics, readNo
 import { ADVICE_LOCK_MS, adviceStamp, listAdvice } from '../shared/advice';
 import { listVisuals, visualsStamp } from '../shared/visuals';
 import { loadStats } from '../shared/stats';
-import { checkSetup, firstSessionText, markSetupIfUsed, saveSetup, setupInfo } from '../shared/setup';
+import { checkSetup, firstSessionText, reopenUnansweredSetup, saveSetup, setupInfo } from '../shared/setup';
 import { coachEnv } from './coach';
 import { MAX_TABS, parseHandover, type TabsApi } from './tabs';
 import {
@@ -651,7 +651,7 @@ function watchForUpdate() {
 
 async function main() {
   initGym();
-  if (markSetupIfUsed()) console.log('gym/ was in use already: marked as set up');
+  if (reopenUnansweredSetup()) console.log('gym/ was set up without asking: the first-run screen asks now');
   const backup = backupCommit(); // one local commit of gym/ per start; never pushed
   if (backup) console.log(`gym/ backup commit: ${backup}`);
   let tries = 0;

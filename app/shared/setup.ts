@@ -1,27 +1,22 @@
 // First run: who the gym is for, which outside platforms to read, which agent runs in the dock. One screen, once per
 // gym; the answers live in config.json (`setupDone`, `profile`, `platforms`, `agent`, `agentCommand`).
-import fs from 'node:fs';
-import path from 'node:path';
 import { AGENTS, isAgentId, onPath, splitArgv } from './agent';
 import { PLATFORMS } from './outside';
-import { APP_DIR, loadConfig, loadSubmissions, listProblems, P, readJson, writeJson, type AgentId } from './store';
+import { loadConfig, P, readJson, writeJson, type AgentId } from './store';
 
 const HANDLE = /^[\w.\-@]{1,64}$/;
 
-/** Has this gym been used already? A handle, a submission, or a problem that is not one of the template's seeds. */
-export function gymInUse(): boolean {
-  if (Object.values(loadConfig().platforms).some((h) => typeof h === 'string' && h.trim())) return true;
-  if (loadSubmissions().length) return true;
-  const seeds = new Set(fs.readdirSync(path.join(APP_DIR, 'templates', 'gym', 'problems')));
-  return listProblems().some((m) => !seeds.has(m.id));
-}
-
 const patch = (change: object) => writeJson(P.config(), { ...readJson<object>(P.config(), {}), ...change });
 
-/** On every start: a gym that was in use before the first-run screen existed is set up, so it never sees the screen. */
-export function markSetupIfUsed(): boolean {
-  if (loadConfig().setupDone || !gymInUse()) return false;
-  patch({ setupDone: true });
+/**
+ * On every start: a gym an older version marked as set up without asking (no `profile` in config.json; the answers
+ * always write one) gets the first-run screen after all, filled in with what it already has.
+ * The owner, 2026-12-13: a friend updated and "the app didn't asked any of his username or ... claude or codex or gemini".
+ */
+export function reopenUnansweredSetup(): boolean {
+  const raw = readJson<any>(P.config(), {});
+  if (raw.setupDone !== true || 'profile' in raw) return false;
+  patch({ setupDone: false });
   return true;
 }
 

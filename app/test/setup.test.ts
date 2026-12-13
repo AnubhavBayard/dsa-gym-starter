@@ -5,8 +5,8 @@ import path from 'node:path';
 import { test } from 'node:test';
 import { initGym } from '../launcher/init';
 import { agentLaunch, onPath, plainText, splitArgv } from '../shared/agent';
-import { checkSetup, firstSessionText, gymInUse, markSetupIfUsed, saveSetup, setupInfo } from '../shared/setup';
-import { APP_DIR, DEFAULT_CONFIG, GYM_DIR, P, appendJsonl, loadConfig, readJson, writeJson } from '../shared/store';
+import { checkSetup, firstSessionText, reopenUnansweredSetup, saveSetup, setupInfo } from '../shared/setup';
+import { APP_DIR, DEFAULT_CONFIG, GYM_DIR, P, loadConfig, writeJson } from '../shared/store';
 
 test('config defaults: not set up, Claude Code, nothing linked; an old config.json gets them', () => {
   assert.equal(DEFAULT_CONFIG.setupDone, false);
@@ -20,39 +20,28 @@ test('config defaults: not set up, Claude Code, nothing linked; an old config.js
   assert.equal(c.agentCommand, '');
 });
 
-test('a new gym is not in use and stays unmarked; each sign of use marks it set up', () => {
+test('a gym an older version marked set up without asking gets the screen again, keeping what it has', () => {
   initGym();
   assert.equal(fs.existsSync(path.join(GYM_DIR, 'AGENTS.md')), true, 'initGym copies the Codex file');
   assert.equal(fs.existsSync(path.join(GYM_DIR, 'GEMINI.md')), true, 'and the Gemini file');
-  assert.equal(gymInUse(), false, 'the template seeds alone are not use');
-  assert.equal(markSetupIfUsed(), false);
+  assert.equal(reopenUnansweredSetup(), false, 'a new gym is not set up: nothing to reopen');
+
+  // what 0.1.1 wrote for a gym in use: the flag, no profile
+  writeJson(P.config(), { port: 4517, setupDone: true, platforms: { leetcode: 'someone' } });
+  assert.equal(reopenUnansweredSetup(), true);
   assert.equal(loadConfig().setupDone, false);
+  assert.equal(setupInfo('').platforms.find((p) => p.id === 'leetcode')?.handle, 'someone', 'the screen starts with the old handle');
+  assert.equal(reopenUnansweredSetup(), false, 'once');
 
-  // handles
-  writeJson(P.config(), { ...DEFAULT_CONFIG, platforms: { leetcode: 'someone' } });
-  assert.equal(markSetupIfUsed(), true);
+  // answered on the screen: never asked again
+  saveSetup({ name: '', platforms: {}, agent: 'claude', agentCommand: '' });
+  assert.equal(reopenUnansweredSetup(), false);
   assert.equal(loadConfig().setupDone, true);
-  assert.equal(loadConfig().platforms.leetcode, 'someone', 'the flag is added, nothing else changes');
-  assert.equal(markSetupIfUsed(), false, 'once');
 
-  // blank handles are not use
-  writeJson(P.config(), { ...DEFAULT_CONFIG, platforms: { leetcode: '  ' } });
-  assert.equal(gymInUse(), false);
-
-  // a submission
-  appendJsonl(P.data('submissions.jsonl'), { n: 1, problem: 'p0001-find-in-sorted', verdict: 'WA' });
-  assert.equal(gymInUse(), true);
-  fs.rmSync(P.data('submissions.jsonl'));
-  assert.equal(gymInUse(), false);
-
-  // a problem that is not a seed
-  const dir = P.problem('p0100-extra');
-  fs.mkdirSync(dir, { recursive: true });
-  const seed = readJson<any>(path.join(P.problem('p0001-find-in-sorted'), 'meta.json'), null);
-  writeJson(path.join(dir, 'meta.json'), { ...seed, id: 'p0100-extra' });
-  assert.equal(gymInUse(), true);
-  assert.equal(markSetupIfUsed(), true);
-  assert.ok(fs.readdirSync(path.join(APP_DIR, 'templates', 'gym', 'problems')).includes('p0001-find-in-sorted'));
+  // a gym from before the setup screen (no flag at all) is simply not set up
+  writeJson(P.config(), { port: 4517, platforms: { leetcode: 'someone' } });
+  assert.equal(reopenUnansweredSetup(), false);
+  assert.equal(loadConfig().setupDone, false);
 });
 
 test('agent command: Claude Code is exactly what the app always ran; the others come from the agent setting', () => {

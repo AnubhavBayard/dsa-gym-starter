@@ -126,7 +126,7 @@ export interface Config {
   model: string | null;
   paths: { node: string | null; gpp: string | null; claude: string | null };
   platforms: Record<string, string>; // his handle on each outside platform (shared/outside.ts); one with no handle is not read
-  setupDone: boolean; // the first-run screen has been answered, or the gym was in use before it existed (shared/setup.ts)
+  setupDone: boolean; // the first-run screen has been answered (shared/setup.ts)
   profile: { name: string };
   agent: AgentId; // which CLI runs in the coach dock (shared/agent.ts)
   agentCommand: string; // agent 'other': a command line, split into argv and run without a shell
