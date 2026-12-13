@@ -10,37 +10,112 @@ dsa-gym/
 └── gym/    your data and the coach's working folder; created on install, never committed
 ```
 
-## Install
+## Devices
 
-Needs Linux (built and tested on Ubuntu), Node 20+, `g++`, `python3`, `git`, Chrome, Chromium, Brave or
-Edge, and a coding agent installed and logged in: [Claude Code](https://claude.com/claude-code) (what the coach is
-built and tested with), [Codex](https://github.com/openai/codex) or [Gemini CLI](https://github.com/google-gemini/gemini-cli).
+| Device | Works? |
+|---|---|
+| Laptop or desktop with **Linux** | Yes. Built and tested on Ubuntu 22.04, 64-bit (Intel/AMD). Other Linux systems with the same tools should work but are not tested. |
+| macOS, Windows | Not yet. |
+| **Android** phone, 8.1 or newer | Optional: the contest-alarm app, an `.apk` from [Releases](https://github.com/justutsav/dsa-gym-starter/releases/latest). |
+| iPhone | Not available. |
+
+## What you need
+
+- A Linux laptop with internet and about 2 GB of free disk (the app's packages alone are about 400 MB).
+- An account for one coding agent: **Claude** (Claude Code), **OpenAI** (Codex) or **Google** (Gemini CLI). The coach
+  is built and tested with Claude Code.
+- Optional: a LeetCode account signed in on the **Brave** browser, to send solutions to LeetCode from the app.
+- Optional: your usernames on Codeforces, LeetCode, CodeChef, HackerRank and SmartInterviews, for the activity calendar.
+
+## Install (Ubuntu: copy and paste)
+
+Open a terminal (Ctrl+Alt+T) and paste one block at a time.
+
+**1. System packages:** compiler, git, the sandbox the judge uses, and the Python modules LeetCode Submit needs.
 
 ```bash
-sudo apt install g++ python3 build-essential   # if missing
+sudo apt update
+sudo apt install -y git curl build-essential python3 python3-secretstorage python3-cryptography bubblewrap
+```
+
+**2. Node.js 20** (through nvm):
+
+```bash
+curl -o- https://raw.githubusercontent.com/nvm-sh/nvm/v0.42.0/install.sh | bash
+export NVM_DIR="$HOME/.nvm" && . "$NVM_DIR/nvm.sh"
+nvm install 20
+nvm alias default 20
+node -v   # should print v20.something
+```
+
+**3. A browser.** The app opens in its own window of Chrome, Chromium, Brave or Edge; skip this if you have one.
+LeetCode Submit reads your LeetCode login from Brave, so Brave is the best pick: install it from
+[brave.com/linux](https://brave.com/linux/). Or Google Chrome:
+
+```bash
+wget https://dl.google.com/linux/direct/google-chrome-stable_current_amd64.deb
+sudo apt install -y ./google-chrome-stable_current_amd64.deb
+```
+
+**4. One coding agent.** Pick one, install it, then run it once in a terminal to sign in.
+
+```bash
+npm install -g @anthropic-ai/claude-code   # Claude Code. Then run: claude   (sign in, then type /exit)
+```
+
+```bash
+npm install -g @openai/codex               # Codex. Then run: codex
+```
+
+```bash
+npm install -g @google/gemini-cli          # Gemini CLI. Then run: gemini
+```
+
+**5. DSA Gym:**
+
+```bash
 git clone https://github.com/justutsav/dsa-gym-starter.git ~/dsa-gym
 cd ~/dsa-gym/app
 npm install
 npm run build
-npm run install-launcher   # creates ../gym/, adds "DSA Gym" to the app grid, stores paths to node, g++ and claude
+npm run install-launcher   # creates ~/dsa-gym/gym (your data) and adds "DSA Gym" to the app grid
 ```
 
 Run `npm run install-launcher` again after changing your Node version (nvm): the launcher uses the
 absolute paths stored in `gym/config.json`.
 
+## Start the app
+
+Click **DSA Gym** in the app grid (press the Super key and type "DSA Gym"), or run `~/dsa-gym/app/launcher/gym-launch`.
+The first start builds the three seed problems (under a minute).
+
+With Claude Code, the coach pane shows a "trust this folder" question for `gym/` the first time: press Down, then
+Enter. The Hint, Review and New problem buttons work after that.
+
 ## First start
 
 The app asks three things once: your name, your handles on Codeforces, LeetCode, CodeChef, HackerRank and
 SmartInterviews (each optional: leave one empty and it is not linked), and which agent runs in the coach pane
-(Claude Code, Codex, Gemini CLI, or a command of your own). Change them later in Settings.
+(Claude Code, Codex, Gemini CLI, or a command of your own). Change them later in Settings. Your data stays in
+`~/dsa-gym/gym` on your laptop.
+
+## Phone app (Android, optional)
+
+An alarm 15 minutes before each coding contest (Codeforces, LeetCode, CodeChef, HackerRank). It reads the public
+contest lists by itself; the laptop can be off.
+
+1. On the phone, open [github.com/justutsav/dsa-gym-starter/releases/latest](https://github.com/justutsav/dsa-gym-starter/releases/latest).
+2. Under **Assets**, tap `dsa-gym-<version>.apk` to download it, then open the download.
+3. Android asks to let your browser install apps: allow it, go back and tap **Install**. If Play Protect warns about
+   an unknown app, choose to install anyway (it is built from this repository, not from the Play Store).
+4. Open **DSA Gym** and allow notifications and alarms when it asks. "Ring a test alarm" checks that it rings.
 
 ## Updates
 
 When a new version is out, the app shows a card. Install moves this folder to the new release (`git` fast-forward,
 then a build) and the app restarts on its own. A folder with your own changes is left alone: update it by hand.
 
-The phone app (Android: an alarm before each contest) is the `.apk` on the
-[Releases](https://github.com/justutsav/dsa-gym-starter/releases) page. It shows the same card when a new one is out.
+The phone app shows the same card when a newer `.apk` is out; Install opens the download.
 
 ## LeetCode problems
 
@@ -49,14 +124,6 @@ statement and the C++ `class Solution` template. Run judges the examples on your
 Custom input also gets LeetCode's expected answer, and Submit sends the code to LeetCode; both use the login of your
 Brave browser on Linux (sign in to leetcode.com in Brave first). Your `cout` lines are switched off when it is sent.
 Problems with trees, linked lists or graphs: Submit works, Run on the laptop is not built yet.
-
-## Start the app
-
-Click **DSA Gym** in the app grid, or run `~/dsa-gym/app/launcher/gym-launch`.
-The first start builds the three seed problems (under a minute).
-
-The first time, the coach pane shows Claude Code's "trust this folder" question for `gym/`.
-Press Down, then Enter. The Hint, Review and New problem buttons work after that.
 
 ## The coach
 
