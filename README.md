@@ -23,8 +23,9 @@ dsa-gym/
 ## What you need
 
 - A Linux laptop, or a Windows 10/11 PC with WSL 2, with internet and about 2 GB of free disk (the app's packages alone are about 400 MB).
-- An account for one coding agent: **Claude** (Claude Code), **OpenAI** (Codex) or **Google** (Gemini CLI). The coach
-  is built and tested with Claude Code.
+- An account for one coding agent: **Claude** (Claude Code), **OpenAI** (Codex) or **Google** (Gemini CLI), or instead an
+  **OpenRouter** key for Claude Code or Codex (see [OpenRouter](#openrouter-optional)). The coach is built and tested
+  with Claude Code.
 - Optional: a LeetCode account signed in on **Brave or Chrome**, to send solutions to LeetCode from the app.
 - Optional: your usernames on Codeforces, LeetCode, CodeChef, HackerRank and SmartInterviews, for the activity calendar.
 
@@ -128,17 +129,35 @@ Enter. The Hint, Review and New problem buttons work after that.
 
 ## First start
 
-The app asks three things once: your name, your handles on Codeforces, LeetCode, CodeChef, HackerRank and
-SmartInterviews (each optional: leave one empty and it is not linked), and which agent runs in the coach pane
-(Claude Code, Codex, Gemini CLI, or a command of your own). Change them later in Settings. Your data stays in
+The app asks a few things once: your name, your handles on Codeforces, LeetCode, CodeChef, HackerRank and
+SmartInterviews (each optional: leave one empty and it is not linked), which agent runs in the coach pane
+(Claude Code, Codex, Gemini CLI, or a command of your own), and optionally an OpenRouter key (below). The same screen
+has a QR code for the phone app. Change any of it later in Settings, "Profile, handles and agent". Your data stays in
 `~/dsa-gym/gym` on your laptop.
+
+## OpenRouter (optional)
+
+With an [OpenRouter](https://openrouter.ai) key, Claude Code and Codex in the coach pane run on OpenRouter, billed to
+that key, so you do not need a Claude or ChatGPT subscription. Gemini CLI cannot use it.
+
+1. Make a key at [openrouter.ai/settings/keys](https://openrouter.ai/settings/keys) (it starts with `sk-or-`). Give it a
+   credit limit there.
+2. Paste it in the OpenRouter field of the setup screen, or later in Settings, "Profile, handles and agent".
+3. Optional: a model, such as `~anthropic/claude-sonnet-latest` or `openai/gpt-5`. Blank means the agent's default.
+
+How the key is kept: in `~/.config/dsa-gym/openrouter.key`, a file only your user can read (mode 600), outside the
+gym folder and the app folder, so no backup commit or update touches it. The app never shows it again (only its last
+four characters), never logs it, and gives it only to the coach's agent, in its environment. The trash button in
+Settings deletes it. If Claude Code was signed in to a Claude account before, run `/logout` once in the coach pane so
+the key is used.
 
 ## Phone app (Android, optional)
 
 An alarm 15 minutes before each coding contest (Codeforces, LeetCode, CodeChef, HackerRank). It reads the public
 contest lists by itself; the laptop can be off.
 
-1. On the phone, open [github.com/justutsav/dsa-gym-starter/releases/latest](https://github.com/justutsav/dsa-gym-starter/releases/latest).
+1. Scan the QR code on the app's setup screen (also in Settings, "Profile, handles and agent") with the phone's
+   camera, or open [github.com/justutsav/dsa-gym-starter/releases/latest](https://github.com/justutsav/dsa-gym-starter/releases/latest).
 2. Under **Assets**, tap `dsa-gym-<version>.apk` to download it, then open the download.
 3. Android asks to let your browser install apps: allow it, go back and tap **Install**. If Play Protect warns about
    an unknown app, choose to install anyway (it is built from this repository, not from the Play Store).
