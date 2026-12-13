@@ -1,6 +1,6 @@
 // LeetCode problems inside the gym: import (LeetCode's public GraphQL, no login), the hidden main() that feeds
 // LeetCode-format input into his `class Solution`, LeetCode's answer comparator, and Run / Submit on leetcode.com
-// with his Brave login (server/lc-cookies.py reads the two cookies fresh each time; they are never stored or printed).
+// with his browser login (server/lc-cookies.py reads the two cookies fresh each time; they are never stored or printed).
 import { execFile } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -285,7 +285,7 @@ async function http(method: string, url: string, headers: Record<string, string>
   } catch {
     return fail('Could not reach leetcode.com: check the internet connection and try again.');
   }
-  if (r.status === 401 || r.status === 403) fail('LeetCode did not accept the Brave login: sign in to leetcode.com in Brave again, then retry.');
+  if (r.status === 401 || r.status === 403) fail('LeetCode did not accept the browser login: sign in to leetcode.com again in Brave or Chrome, then retry.');
   if (r.status === 429) fail('LeetCode asks to slow down: wait a minute, then try again.');
   if (!r.ok) fail(`LeetCode answered with an error (HTTP ${r.status}): try again in a minute.`);
   try {
@@ -319,13 +319,13 @@ export async function importLeetCode(ref: string, opts: { why?: string; topic?: 
 }
 
 const COOKIE_ERRORS: Record<string, string> = {
-  'no-brave': "Brave's cookie file was not found: sign in to leetcode.com in Brave first.",
-  'keyring-locked': "The desktop keyring is locked, so Brave's login cannot be read: unlock it and try again.",
-  'signed-out': 'Brave is not signed in to leetcode.com: sign in there, then try again.',
-  'no-module': "python3 lacks the secretstorage or cryptography module needed to read Brave's login.",
+  'no-browser': 'No Brave or Chrome profile was found: sign in to leetcode.com in Brave or Chrome first.',
+  'keyring-locked': "The desktop keyring is locked, so the browser's LeetCode login cannot be read: unlock it and try again.",
+  'signed-out': 'Neither Brave nor Chrome is signed in to leetcode.com: sign in in one of them, then try again.',
+  'no-module': 'python3 lacks a module needed to read the LeetCode login: sudo apt install python3-cryptography python3-secretstorage',
 };
 
-/** His two LeetCode cookies, read from Brave now. Kept in memory for one request; never stored, logged or printed. */
+/** His two LeetCode cookies, read from Brave or Chrome now. Kept in memory for one request; never stored, logged or printed. */
 async function login() {
   noSync();
   try {
@@ -335,7 +335,7 @@ async function login() {
     return c;
   } catch (e: any) {
     // the helper prints one code word on stderr, never a cookie
-    return fail(COOKIE_ERRORS[String(e?.stderr ?? '').trim()] ?? "Could not read the LeetCode login from Brave.");
+    return fail(COOKIE_ERRORS[String(e?.stderr ?? '').trim()] ?? "Could not read the LeetCode login from Brave or Chrome.");
   }
 }
 
