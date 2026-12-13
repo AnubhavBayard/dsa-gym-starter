@@ -15,16 +15,17 @@ dsa-gym/
 | Device | Works? |
 |---|---|
 | Laptop or desktop with **Linux** | Yes. Built and tested on Ubuntu 22.04, 64-bit (Intel/AMD). Other Linux systems with the same tools should work but are not tested. |
-| macOS, Windows | Not yet. |
+| **Windows** 10 (21H2 or newer) or 11 | Through WSL 2: see [Install on Windows](#install-on-windows-through-wsl-2). Not tested on a Windows PC yet. |
+| macOS | Not yet. |
 | **Android** phone, 8.1 or newer | Optional: the contest-alarm app, an `.apk` from [Releases](https://github.com/justutsav/dsa-gym-starter/releases/latest). |
 | iPhone | Not available. |
 
 ## What you need
 
-- A Linux laptop with internet and about 2 GB of free disk (the app's packages alone are about 400 MB).
+- A Linux laptop, or a Windows 10/11 PC with WSL 2, with internet and about 2 GB of free disk (the app's packages alone are about 400 MB).
 - An account for one coding agent: **Claude** (Claude Code), **OpenAI** (Codex) or **Google** (Gemini CLI). The coach
   is built and tested with Claude Code.
-- Optional: a LeetCode account signed in on the **Brave** browser, to send solutions to LeetCode from the app.
+- Optional: a LeetCode account signed in on **Brave or Chrome**, to send solutions to LeetCode from the app.
 - Optional: your usernames on Codeforces, LeetCode, CodeChef, HackerRank and SmartInterviews, for the activity calendar.
 
 ## Install (Ubuntu: copy and paste)
@@ -49,8 +50,8 @@ node -v   # should print v20.something
 ```
 
 **3. A browser.** The app opens in its own window of Chrome, Chromium, Brave or Edge; skip this if you have one.
-LeetCode Submit reads your LeetCode login from Brave, so Brave is the best pick: install it from
-[brave.com/linux](https://brave.com/linux/). Or Google Chrome:
+LeetCode Submit reads your LeetCode login from Brave or Chrome. Brave: [brave.com/linux](https://brave.com/linux/).
+Google Chrome:
 
 ```bash
 wget https://dl.google.com/linux/direct/google-chrome-stable_current_amd64.deb
@@ -83,6 +84,39 @@ npm run install-launcher   # creates ~/dsa-gym/gym (your data) and adds "DSA Gym
 
 Run `npm run install-launcher` again after changing your Node version (nvm): the launcher uses the
 absolute paths stored in `gym/config.json`.
+
+## Install on Windows (through WSL 2)
+
+On Windows the app runs inside WSL 2, Microsoft's built-in Linux: the app, the judge and the coach run in Ubuntu, and
+the app's window opens on your Windows desktop like any other window. Needs Windows 11, or Windows 10 version 21H2 or
+newer. Not tested on a Windows PC yet: if a step breaks, open an issue.
+
+**1.** Open **PowerShell as administrator** (Start, type "PowerShell", right-click it, "Run as administrator"):
+
+```powershell
+wsl --install -d Ubuntu-22.04
+```
+
+Restart the PC when it asks. After the restart an Ubuntu window opens and asks for a new user name and password
+(they are for Ubuntu only).
+
+**2.** Still in PowerShell, make sure WSL is current (this brings the part that shows Linux windows on Windows):
+
+```powershell
+wsl --update
+```
+
+**3.** Open **Ubuntu** from the Start menu and run the Linux steps above, **1 to 5**, exactly as written. In step 3,
+install Google Chrome there with the two commands shown: that Chrome is the app's window, and it is where you sign
+in to leetcode.com for Submit.
+
+**4.** Start the app from the Ubuntu window:
+
+```bash
+~/dsa-gym/app/launcher/gym-launch
+```
+
+Your files live inside Ubuntu. In File Explorer they are under `\\wsl$\Ubuntu-22.04\home\<your Ubuntu user>\dsa-gym`.
 
 ## Start the app
 
@@ -122,7 +156,7 @@ The phone app shows the same card when a newer `.apk` is out; Install opens the 
 `gym add-leetcode <number, slug or link>` (the coach runs it for you) puts a LeetCode problem in Problems with its
 statement and the C++ `class Solution` template. Run judges the examples on your laptop and shows your `cout` lines.
 Custom input also gets LeetCode's expected answer, and Submit sends the code to LeetCode; both use the login of your
-Brave browser on Linux (sign in to leetcode.com in Brave first). Your `cout` lines are switched off when it is sent.
+Brave or Chrome (sign in to leetcode.com there first; on Windows, the Chrome inside Ubuntu). Your `cout` lines are switched off when it is sent.
 Problems with trees, linked lists or graphs: Submit works, Run on the laptop is not built yet.
 
 ## The coach
