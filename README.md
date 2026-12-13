@@ -1,7 +1,7 @@
 # DSA Gym
 
 A local practice app for DSA in C++: a problem panel, an editor, a local judge with Run and Submit,
-a coach (Claude Code in a terminal pane), your own notes as a graph, a dashboard of heatmaps, and the
+a coach (an AI agent in a terminal pane), your own notes as a graph, a dashboard of heatmaps, and the
 coach's notebook about you. Single user, runs on your laptop only.
 
 ```
@@ -13,7 +13,8 @@ dsa-gym/
 ## Install
 
 Needs Linux (built and tested on Ubuntu), Node 20+, `g++`, `python3`, `git`, Chrome, Chromium, Brave or
-Edge, and [Claude Code](https://claude.com/claude-code) installed and logged in.
+Edge, and a coding agent installed and logged in: [Claude Code](https://claude.com/claude-code) (what the coach is
+built and tested with), [Codex](https://github.com/openai/codex) or [Gemini CLI](https://github.com/google-gemini/gemini-cli).
 
 ```bash
 sudo apt install g++ python3 build-essential   # if missing
@@ -26,6 +27,28 @@ npm run install-launcher   # creates ../gym/, adds "DSA Gym" to the app grid, st
 
 Run `npm run install-launcher` again after changing your Node version (nvm): the launcher uses the
 absolute paths stored in `gym/config.json`.
+
+## First start
+
+The app asks three things once: your name, your handles on Codeforces, LeetCode, CodeChef, HackerRank and
+SmartInterviews (each optional: leave one empty and it is not linked), and which agent runs in the coach pane
+(Claude Code, Codex, Gemini CLI, or a command of your own). Change them later in Settings.
+
+## Updates
+
+When a new version is out, the app shows a card. Install moves this folder to the new release (`git` fast-forward,
+then a build) and the app restarts on its own. A folder with your own changes is left alone: update it by hand.
+
+The phone app (Android: an alarm before each contest) is the `.apk` on the
+[Releases](https://github.com/justutsav/dsa-gym-starter/releases) page. It shows the same card when a new one is out.
+
+## LeetCode problems
+
+`gym add-leetcode <number, slug or link>` (the coach runs it for you) puts a LeetCode problem in Problems with its
+statement and the C++ `class Solution` template. Run judges the examples on your laptop and shows your `cout` lines.
+Custom input also gets LeetCode's expected answer, and Submit sends the code to LeetCode; both use the login of your
+Brave browser on Linux (sign in to leetcode.com in Brave first). Your `cout` lines are switched off when it is sent.
+Problems with trees, linked lists or graphs: Submit works, Run on the laptop is not built yet.
 
 ## Start the app
 
