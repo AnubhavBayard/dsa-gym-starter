@@ -10,6 +10,8 @@ import { CircleAlert, CircleCheck, type LucideIcon, Sparkles, X } from './icons'
 
 export interface ToastOptions {
   message: React.ReactNode; tone?: 'ok' | 'error' | 'info'; action?: { label: string; icon?: LucideIcon; run(): void }; timeout?: number;
+  /** In place of the tone's own mark: info's sparkle is the coach's, so a notice that is not from the coach brings its own. */
+  icon?: LucideIcon;
 }
 type Item = ToastOptions & { id: number; until: number }; // until: the time it closes, 0 = stays
 
@@ -52,7 +54,7 @@ export function ToastHost() {
     <div className="toasts" aria-live="polite" onPointerEnter={pause} onPointerLeave={resume} onFocus={pause} onBlur={resume}>
       {items.map((t) => {
         const tone = t.tone ?? 'ok';
-        const Icon = ICON[tone];
+        const Icon = t.icon ?? ICON[tone];
         return (
           <div key={t.id} className={`toast ${tone === 'error' ? 'toast-error' : ''}`} role={tone === 'error' ? 'alert' : 'status'}>
             <Icon className={tone === 'ok' ? 'toast-ok' : undefined} aria-hidden="true" />

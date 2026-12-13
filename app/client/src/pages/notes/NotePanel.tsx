@@ -1,11 +1,13 @@
 // The note panel beside the graph: the open node rendered (breadcrumb, title, actions, markdown, file path, Ask the coach),
 // or its editor (title, toolbar, Write | Preview, markdown source with line numbers, Unsaved, Cancel / Save).
 import type React from 'react';
-import { useContext, useRef, useState } from 'react';
-import { BlockError, Button, IconButton, Markdown, Menu, Popover, ProblemRefs } from '../../ui';
+import { useContext, useLayoutEffect, useRef, useState } from 'react';
+import { BlockError, Button, IconButton, Markdown, Menu, openDialog, Popover, ProblemRefs, toast } from '../../ui';
+import { setNoteImage, setNoteTask } from '../../ui/Markdown';
 import {
-  Bold, BookmarkPlus, BotMessageSquare, ChevronRight, Code, Eye, FileText, GitBranchPlus, Link, List, Move, Pencil, RefreshCw, SquareCode, TextAlignStart, Trash2,
+  Bold, BookmarkPlus, BotMessageSquare, ChevronRight, Code, Eye, FileText, GitBranchPlus, ImagePlus, Link, List, ListChecks, Move, Pencil, RefreshCw, SquareCode, TextAlignStart, Trash2, WrapText,
 } from '../../ui/icons';
+import { useStored } from '../../util';
 import { savedGlyph } from './Graph';
 import { hasCode, hasProse, type TNode } from './tree';
 
@@ -38,13 +40,42 @@ function Crumbs({ trail }: { trail: string[] }) {
   );
 }
 
-export function NoteView({ node, trail, onEdit, onAddChild, onAddBelow, onMove, onDelete, onSelect, onWrite, onAsk }: {
-  node: TNode; trail: string[]; onEdit(): void; onAddChild(): void; onAddBelow(): void; onMove(d: -1 | 1): void; onDelete(): void;
+export function NoteView({ node, trail, onEdit, onAddChild, onAddBelow, onMove, onOut, onDelete, onSelect, onWrite, onAsk, onBody }: {
+  node: TNode; trail: string[]; onEdit(): void; onAddChild(): void; onAddBelow(): void; onMove(d: -1 | 1): void; onOut(): void; onDelete(): void;
   onSelect(id: string): void; onWrite(n: TNode): void; onAsk(): void;
+  /** The note's text with one image link changed (a new width or side): saved at once. */
+  onBody(body: string, what: string): void;
 }) {
+  // an image being resized by its grip: where the drag began and how wide it was (a right-hand image grows leftwards)
+  const grip = useRef<{ box: HTMLElement; src: string; k: number; x: number; w: number; dir: number; was: string } | null>(null);
+  const imgOf = (t: EventTarget) => {
+    const box = (t as Element).closest?.<HTMLElement>('.md-img');
+    if (!box) return null;
+    const src = box.dataset.src!;
+    const k = [...box.closest('.md')!.querySelectorAll<HTMLElement>('.md-img')].filter((b) => b.dataset.src === src).indexOf(box);
+    return { box, src, k };
+  };
   const siblings = node.parent ? node.parent.children.length : 0;
   const i = node.path[node.path.length - 1] ?? 0;
   const body = node.body.trim();
+  // An image set beside the text takes the line for itself when its width leaves the text under 190px (ui.css, .md-img-left).
+  // Its bar then says what is on screen: own line filled, the chosen side kept as a ring (a bar that still lit "text beside
+  // it" read as a broken wrap: learner critic, 2026-12-11). The same test as the CSS, on the same widths.
+  const pics = useRef<HTMLDivElement>(null);
+  const mark = () => pics.current?.querySelectorAll<HTMLElement>('.md-img-left, .md-img-right').forEach((b) => {
+    const line = b.closest<HTMLElement>('p, li, td, th, blockquote, div')!, cs = getComputedStyle(line);
+    const alone = parseFloat(b.style.getPropertyValue('--w')) + 190 > line.clientWidth - parseFloat(cs.paddingLeft) - parseFloat(cs.paddingRight);
+    b.toggleAttribute('data-alone', alone);
+    const side = b.querySelector<HTMLElement>('[aria-pressed="true"]');
+    if (side) side.dataset.tip = `${side.getAttribute('aria-label')}${alone ? ': no room at this width' : ''}`;
+  });
+  useLayoutEffect(() => {
+    if (!pics.current) return;
+    mark();
+    const ro = new ResizeObserver(mark);
+    ro.observe(pics.current);
+    return () => ro.disconnect();
+  }, [body]);
   return (
     <section className="note panel" aria-label="Note">
       <header className="note-head">
@@ -61,12 +92,44 @@ export function NoteView({ node, trail, onEdit, onAddChild, onAddBelow, onMove, 
           {node.depth > 0 && <Menu iconOnly icon={Move} label="Move" align="end" items={[
             { label: 'Move up', note: 'Alt ↑', disabled: i === 0, onSelect: () => onMove(-1) },
             { label: 'Move down', note: 'Alt ↓', disabled: i >= siblings - 1, onSelect: () => onMove(1) },
+            { label: 'Out as its own topic', onSelect: onOut }, // what a drop on empty space of the map does, without the mouse
           ]} />}
           <IconButton icon={Trash2} label={node.depth ? 'Delete' : 'Delete topic'} kbd="Del" onClick={onDelete} />
         </div>
       </header>
       <div className="note-body">
-        {body ? <Markdown text={body} /> : (node.depth > 0 || !node.children.length) && (
+        {body ? (
+          // an image is changed where it is read: its corner drags to a new width, the bar on it picks where the text goes
+          <div className="img-edit" ref={pics}
+            onPointerDown={(e) => {
+              const im = (e.target as Element).closest('.md-img-grip') && imgOf(e.target);
+              if (!im) return;
+              e.preventDefault();
+              e.currentTarget.setPointerCapture(e.pointerId);
+              im.box.classList.add('is-sizing');
+              grip.current = { ...im, x: e.clientX, w: im.box.offsetWidth, dir: im.box.classList.contains('md-img-right') ? -1 : 1, was: im.box.style.getPropertyValue('--w') };
+            }}
+            onPointerMove={(e) => { const g = grip.current; if (!g) return; g.box.style.setProperty('--w', `${Math.max(64, Math.round(g.w + g.dir * (e.clientX - g.x)))}px`); mark(); }}
+            onPointerUp={() => {
+              const g = grip.current;
+              grip.current = null;
+              if (!g) return;
+              g.box.classList.remove('is-sizing');
+              if (Math.abs(g.box.offsetWidth - g.w) > 3) onBody(setNoteImage(node.body, g.src, g.k, { w: g.box.offsetWidth }), 'resized an image'); // offsetWidth: what the pane let it be
+              else { g.box.style.setProperty('--w', g.was); mark(); } // a touch, not a drag: no width is left behind ('' takes the property away)
+            }}
+            onPointerCancel={() => { const g = grip.current; grip.current = null; g?.box.classList.remove('is-sizing'); g?.box.style.setProperty('--w', g.was); mark(); }}
+            onClick={(e) => {
+              const t = e.target as Element, im = imgOf(e.target);
+              const side = t.closest<HTMLElement>('[data-wrap]:not([aria-pressed="true"])')?.dataset.wrap; // the side it has already: nothing to write
+              if (side && im) onBody(setNoteImage(node.body, im.src, im.k, { align: side === 'block' ? null : side as 'left' | 'right' }), 'moved an image');
+              // a picture in a narrow note is too small to read: a click on it, or the bar's last button, shows it large
+              const pic = t.closest('[data-larger]') || t.matches('.md-img > img') ? im?.box.querySelector('img') : null;
+              if (pic) void openDialog({ title: pic.alt && pic.alt !== 'image' ? pic.alt : 'Picture', render: (close) => <><img className="img-view" src={pic.src} alt={pic.alt} /><div className="buttons"><Button kbd="Esc" onClick={() => close(null)}>Close</Button></div></> });
+            }}>
+            <Markdown text={body} onTask={(k, on) => onBody(setNoteTask(node.body, k, on), on ? 'ticked an item' : 'cleared an item')} />
+          </div>
+        ) : (node.depth > 0 || !node.children.length) && (
           <button type="button" className="note-blank" onClick={onEdit}><Pencil aria-hidden="true" />Empty · write here<kbd className="kbd">E</kbd></button>
         )}
         {node.children.length > 0 && (
@@ -104,8 +167,19 @@ const TOOLS = [
   { icon: Code, label: 'Inline code', wrap: ['`', '`'] },
   { icon: SquareCode, label: 'Code block', wrap: ['\n```cpp\n', '\n```\n'] },
   { icon: List, label: 'List item', wrap: ['- ', ''] },
+  { icon: ListChecks, label: 'Checklist item', wrap: ['- [ ] ', ''] },
   { icon: Link, label: 'Link', wrap: ['[', '](https://)'] },
 ] as const;
+
+/** Sends an image to notes/img/ and gives the markdown that shows it. */
+async function upload(file: Blob): Promise<string> {
+  const res = await fetch('/api/notes-img', { method: 'POST', headers: { 'content-type': 'application/octet-stream' }, body: file });
+  // a page newer than its server (an update waits for every Claude tab to be idle before the app restarts itself)
+  if (res.status === 404) throw new Error('the app has to restart once before it takes pictures; it does that by itself when no Claude tab is busy');
+  const data = await res.json().catch(() => ({ error: `HTTP ${res.status}` }));
+  if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
+  return `![image](img/${data.name})`;
+}
 
 /** Types into the textarea through the browser's own edit command, so Ctrl+Z still undoes it. */
 function insert(t: HTMLTextAreaElement, before: string, after = '') {
@@ -121,12 +195,45 @@ export function NoteEditor({ edit, trail, isTopic, onChange, onSave, onCancel, o
 }) {
   const area = useRef<HTMLTextAreaElement>(null);
   const gutter = useRef<HTMLDivElement>(null);
+  const mirror = useRef<HTMLDivElement>(null);
   const { problems } = useContext(ProblemRefs);
   const [find, setFind] = useState('');
-  const lines = edit.body.split('\n').length;
+  const [wrap, setWrap] = useStored('notes.wrap', true); // word wrap in the write area: on unless he turns it off (owner, 2026-12-10)
+  const lines = edit.body.split('\n');
   const dirty = isDirty(edit);
   const matches = problems.filter((p) => `${p.title} ${p.id}`.toLowerCase().includes(find.trim().toLowerCase())).slice(0, 8);
 
+  // A wrapped line takes several rows, so each line number gets the height its line has in .md-mirror, a hidden copy of
+  // the text with the text area's width and wrapping. Measured again when the text or the pane's width changes.
+  useLayoutEffect(() => {
+    const g = gutter.current, m = mirror.current, t = area.current;
+    if (!g || !t) return; // preview
+    const fit = () => {
+      // the exact width, not clientWidth: the pane's share gives the text area a fraction of a pixel (417.6), and a copy
+      // rounded up to 418 kept a 52-character row that the text area had to break: every number below sat one row too high
+      if (m) m.style.width = `${t.getBoundingClientRect().width - (t.offsetWidth - t.clientWidth)}px`;
+      Array.from(g.children).forEach((n, i) => { (n as HTMLElement).style.height = m ? `${(m.children[i] as HTMLElement).offsetHeight}px` : ''; });
+    };
+    fit();
+    if (!m) return;
+    const ro = new ResizeObserver(fit);
+    ro.observe(t);
+    return () => ro.disconnect();
+  }, [wrap, edit.body, edit.preview]);
+
+  // images come in three ways: pasted, dropped on the text, or picked with the toolbar's button
+  const picker = useRef<HTMLInputElement>(null);
+  const addImages = async (list: FileList | null | undefined) => {
+    for (const f of [...(list ?? [])].filter((x) => x.type.startsWith('image/'))) {
+      try {
+        const md = await upload(f);
+        if (area.current) insert(area.current, `${md}\n`);
+      } catch (e: any) {
+        toast({ tone: 'error', message: <>The image was not added: {e.message}</> });
+      }
+    }
+  };
+  const hasImage = (d: DataTransfer | null) => [...(d?.items ?? [])].some((i) => i.kind === 'file' && i.type.startsWith('image/'));
   const keys = (e: React.KeyboardEvent) => {
     const mod = e.ctrlKey || e.metaKey;
     if (mod && e.key === 'Enter') { e.preventDefault(); onSave(); }
@@ -189,6 +296,10 @@ export function NoteEditor({ edit, trail, isTopic, onChange, onSave, onCancel, o
             </div>
           )}
         </Popover>
+        <IconButton icon={ImagePlus} label="Image: choose, paste or drop" data-action="note-image" disabled={edit.preview} onClick={() => picker.current?.click()} />
+        <input ref={picker} type="file" accept="image/png,image/jpeg,image/gif,image/webp" multiple hidden onChange={(e) => { void addImages(e.target.files); e.target.value = ''; }} />
+        <span className="md-tools-sep" />
+        <IconButton icon={WrapText} label="Word wrap" data-action="note-wrap" aria-pressed={wrap} disabled={edit.preview} onClick={() => { setWrap(!wrap); area.current?.focus(); }} />
         <span className="space" />
         {dirty && <span className="dirty"><i className="dot dot-dirty" aria-hidden="true" />Unsaved</span>}
       </div>
@@ -196,13 +307,28 @@ export function NoteEditor({ edit, trail, isTopic, onChange, onSave, onCancel, o
         <div className="note-body note-preview">{edit.body.trim() ? <Markdown text={edit.body} /> : <span className="chip chip-empty">Nothing yet</span>}</div>
       ) : (
         <div className="md-source">
-          <div className="md-gutter num" ref={gutter} aria-hidden="true">{Array.from({ length: lines }, (_, i) => <span key={i}>{i + 1}</span>)}</div>
-          {/* shortcut: one unwrapped textarea, so long prose lines scroll sideways like code; a wrap-prose / no-wrap-code source needs a real editor (Monaco) here */}
-          <textarea ref={area} className="md-area" value={edit.body} wrap="off" spellCheck={false} aria-label="Markdown" autoFocus={!!edit.title || isTopic}
+          <div className="md-gutter num" ref={gutter} aria-hidden="true">{lines.map((_, i) => <span key={i}>{i + 1}</span>)}</div>
+          {wrap && <div className="md-mirror" ref={mirror} aria-hidden="true">{lines.map((l, i) => <div key={i}>{l || ' '}</div>)}</div>}
+          {/* shortcut: one textarea, so word wrap is all or nothing (code lines fold with the prose; the toggle turns it off); a wrap-prose / no-wrap-code source needs a real editor (Monaco) here */}
+          <textarea ref={area} className={`md-area${wrap ? ' is-wrap' : ''}`} value={edit.body} wrap={wrap ? undefined : 'off'} spellCheck={false} aria-label="Markdown" autoFocus={!!edit.title || isTopic}
             placeholder={'Write in markdown.\n```cpp\ncode here\n```'}
             onScroll={(e) => { if (gutter.current) gutter.current.scrollTop = e.currentTarget.scrollTop; }}
             onChange={(e) => onChange({ body: e.target.value })}
+            onPaste={(e) => { if (hasImage(e.clipboardData)) { e.preventDefault(); void addImages(e.clipboardData.files); } }}
+            onDragOver={(e) => { if (hasImage(e.dataTransfer)) e.preventDefault(); }}
+            onDrop={(e) => { if (hasImage(e.dataTransfer)) { e.preventDefault(); void addImages(e.dataTransfer.files); } }}
             onKeyDown={(e) => {
+              if (e.key === 'Enter' && !e.ctrlKey && !e.metaKey && !e.altKey && !e.shiftKey && !e.nativeEvent.isComposing && e.currentTarget.selectionStart === e.currentTarget.selectionEnd) {
+                // Enter in a list or checklist item starts the next one; on an empty item it ends the list
+                const t = e.currentTarget, start = t.value.lastIndexOf('\n', t.selectionStart - 1) + 1;
+                const m = /^(\s*[-*+] (?:\[[ xX]\] )?)(.*)/.exec(t.value.slice(start, t.selectionStart));
+                if (!m) return;
+                e.preventDefault();
+                if (m[2]) return insert(t, `\n${m[1].replace(/\[[xX]\]/, '[ ]')}`);
+                t.setSelectionRange(start, t.selectionStart);
+                if (!document.execCommand('delete')) t.setRangeText(''); // insert() would type the selected marker back
+                return;
+              }
               if (e.key !== 'Tab' || e.ctrlKey || e.altKey || e.metaKey) return;
               e.preventDefault(); // Tab indents, so code can be typed here; Shift+Tab takes one level off the line
               const t = e.currentTarget;

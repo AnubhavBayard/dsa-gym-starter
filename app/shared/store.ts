@@ -9,6 +9,9 @@ export const P = {
   config: () => path.join(GYM_DIR, 'config.json'),
   learnings: () => path.join(GYM_DIR, 'learnings.md'),
   notes: () => path.join(GYM_DIR, 'notes'),
+  advice: () => path.join(GYM_DIR, 'advice'),
+  visuals: () => path.join(GYM_DIR, 'visuals'),
+  chats: (...p: string[]) => path.join(GYM_DIR, 'chats', ...p),
   problems: () => path.join(GYM_DIR, 'problems'),
   problem: (id: string) => path.join(GYM_DIR, 'problems', id),
   workspace: (id: string) => path.join(GYM_DIR, 'workspace', id, 'main.cpp'),
@@ -26,11 +29,18 @@ export interface Meta {
   level: number;
   timeLimitMs: number;
   memoryLimitMb: number;
-  checker: 'tokens' | 'lines';
+  checker: 'tokens' | 'lines' | 'leetcode'; // leetcode: LeetCode's answer format (shared/leetcode.ts lcMatch)
   targets: string[];
   why: string;
   createdAt: string;
   status: 'draft' | 'ready' | 'archived';
+  source?: Source; // a problem imported from LeetCode (shared/leetcode.ts)
+}
+/** LeetCode's metaData for a problem: the function his class Solution must have. */
+export interface LcFn { name: string; params: { name: string; type: string }[]; return: { type: string }; output?: { paramindex: number }; systemdesign?: boolean; classname?: string }
+export interface Source {
+  platform: 'leetcode'; num: string; slug: string; difficulty: string; url: string;
+  questionId?: string; fn?: LcFn; anyOrder?: boolean; // absent on problems imported before Run on this laptop existed
 }
 
 export interface Submission {
@@ -92,6 +102,8 @@ export interface CoachState {
   seenProblem: string | null;
 }
 
+export type AgentId = 'claude' | 'codex' | 'gemini' | 'other';
+
 export interface Config {
   port: number;
   limits: { timeLimitMs: number; memoryLimitMb: number; outputLimitBytes: number };
@@ -110,8 +122,14 @@ export interface Config {
   useApiKeyFromEnv: boolean;
   coachCommand: string;
   coachArgs: string[];
+  tabArgs: string[]; // before the session flags of a Claude tab (server/tabs.ts); tests put the stub here
   model: string | null;
   paths: { node: string | null; gpp: string | null; claude: string | null };
+  platforms: Record<string, string>; // his handle on each outside platform (shared/outside.ts); one with no handle is not read
+  setupDone: boolean; // the first-run screen has been answered, or the gym was in use before it existed (shared/setup.ts)
+  profile: { name: string };
+  agent: AgentId; // which CLI runs in the coach dock (shared/agent.ts)
+  agentCommand: string; // agent 'other': a command line, split into argv and run without a shell
 }
 
 export const DEFAULT_CONFIG: Config = {
@@ -128,15 +146,23 @@ export const DEFAULT_CONFIG: Config = {
   },
   coachReviews: true,
   greetOnLaunch: true,
-  rememberChats: true, // the coach starts by continuing its last conversation
+  rememberChats: true, // the coach starts by continuing today's conversation, if there is one (server/coach.ts)
   useApiKeyFromEnv: false,
   coachCommand: 'claude',
-  // The coach must not load the user's global hooks, skills or CLAUDE.md.
-  // --strict-mcp-config and --no-chrome also keep out the account's claude.ai connectors, plugin MCP
+  // The owner's decision (2026-11-20): the coach must not load his global hooks, skills or CLAUDE.md.
+  // --strict-mcp-config and --no-chrome also keep out his account's claude.ai connectors, plugin MCP
   // servers and Claude in Chrome (checked with /mcp on Claude Code 2.1.329: 8 servers before, 1 after).
-  coachArgs: ['--setting-sources', 'project,local', '--permission-mode', 'manual', '--strict-mcp-config', '--no-chrome'],
+  // The owner (2026-12-08): the coach always starts in auto mode, a resumed chat too (checked on 2.1.337: "auto mode on").
+  coachArgs: ['--setting-sources', 'project,local', '--permission-mode', 'auto', '--strict-mcp-config', '--no-chrome'],
+  // Claude tabs (owner, 2026-11-29) are his own Claude Code: his global settings, hooks and skills, no coach limits.
+  tabArgs: [],
   model: null,
   paths: { node: null, gpp: null, claude: null },
+  platforms: {},
+  setupDone: false,
+  profile: { name: '' },
+  agent: 'claude',
+  agentCommand: '',
 };
 
 // ---- file helpers ----------------------------------------------------------
@@ -151,7 +177,7 @@ export function readJson<T>(file: string, fallback: T): T {
 }
 
 /** Atomic write: a reader never sees a half-written file. */
-export function writeFileAtomic(file: string, text: string): void {
+export function writeFileAtomic(file: string, text: string | Buffer): void {
   fs.mkdirSync(path.dirname(file), { recursive: true });
   const tmp = `${file}.${process.pid}.tmp`;
   fs.writeFileSync(tmp, text);
@@ -204,6 +230,7 @@ export function loadConfig(): Config {
     limits: { ...DEFAULT_CONFIG.limits, ...c.limits },
     scoring: { ...DEFAULT_CONFIG.scoring, ...c.scoring },
     paths: { ...DEFAULT_CONFIG.paths, ...c.paths },
+    profile: { ...DEFAULT_CONFIG.profile, ...c.profile },
   };
 }
 

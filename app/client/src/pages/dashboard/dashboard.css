@@ -85,7 +85,24 @@ button.more:hover { color: var(--text); }
 .cal-months span { width: 14px; flex: none; white-space: nowrap; }
 .cal-wd, .cal-months span:first-child { width: 30px; flex: none; color: var(--text-3); font-size: var(--fs-meta); }
 .cell.wk-old, .cal-months span.wk-old, .only-52 { display: none; }
-.cal-foot { display: flex; justify-content: flex-end; margin-top: 10px; }
+.cal-foot { display: flex; justify-content: flex-end; align-items: center; gap: 14px; margin-top: 10px; }
+.cal-foot [data-legend] { display: flex; } /* the "not known" key sits in an only-26/40/52 span: as a block it centres with the steps */
+/* the calendar's sources (the gym and each linked platform) as chips; the sync stamp and its button end the row */
+/* `contain`: the row wraps inside the width the calendar gives the panel; six chips in a line must not widen it */
+.cal-src { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-bottom: 10px; contain: inline-size; }
+.cal-src .stamp { margin-left: auto; }
+/* a source chip is a legend entry that switches off, not a pick: on = a ticked box and plain ink on the raised chip,
+   off = an empty box and dimmed ink on no fill. The chalk fill of a picked chip would put five accents above the grid.
+   A red mark after the name: its last sync failed (the stamp says so in words) */
+:is(.cal-src, .ct-picks) .chip-pick.is-on, :is(.cal-src, .ct-picks) .chip-pick.is-on:hover { background: var(--raised); border-color: var(--line); color: var(--text); font-weight: 400; }
+:is(.cal-src, .ct-picks) .chip-pick.is-on:hover, :is(.cal-src, .ct-picks) .chip-pick:not(.is-on):hover { background: var(--hover); }
+:is(.cal-src, .ct-picks) .chip-pick .lucide:first-child { border-radius: 3px; box-shadow: inset 0 0 0 1px var(--text-3); color: var(--text); }
+:is(.cal-src, .ct-picks) .chip-pick:not(.is-on) { background: transparent; color: var(--text-3); }
+:is(.cal-src, .ct-picks) .chip-pick:not(.is-on) .lucide:first-child { color: transparent; }
+.cal-src .chip-pick .src-bad { color: var(--wa); }
+.cal-split { display: flex; flex-wrap: wrap; gap: 4px 10px; }
+.cal-split > span { display: inline-flex; align-items: center; gap: 5px; }
+.cal-split .cell-mini { width: auto; min-width: 22px; padding: 0 3px; } /* "12+" */
 @container view (min-width: 1400px) { .cell.wk-old { display: inline-grid; } .cal-months span.wk-old { display: inline; } .only-52 { display: inline; } .only-26 { display: none; } }
 .next-row { display: grid; grid-template-columns: 112px minmax(0, 1fr); gap: 8px; padding: 9px 0; border-top: 1px solid var(--line); }
 .next-label { display: grid; grid-template-columns: 14px minmax(0, 1fr); align-content: start; align-items: center; gap: 0 7px; min-height: 26px; color: var(--text-2); font-size: var(--fs-label); }

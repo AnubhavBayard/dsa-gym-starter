@@ -1,4 +1,5 @@
 // Every number on the dashboard and in `gym stats` comes from computeStats, so they cannot disagree.
+import { Outside, PLATFORMS, loadOutside } from './outside';
 import {
   Config, GymEvent, Meta, Mistake, Submission, Taxonomy, allTopics, localDay,
   listProblems, loadConfig, loadEvents, loadMistakes, loadSubmissions, loadTaxonomy,
@@ -23,6 +24,7 @@ export interface ProblemRow {
   timeToAcSec: number | null;
   firstActivity: string | null;
   lastActivity: string | null;
+  source: Meta['source'] | null;
 }
 
 export interface TopicRow {
@@ -56,8 +58,15 @@ export interface Stats {
   generatedAt: string;
   problems: ProblemRow[];
   topics: TopicRow[];
-  /** `days`: submissions per local day. `accepted`: Accepted submissions per local day. */
-  calendar: { days: Record<string, number>; accepted: Record<string, number>; lastAccepted: string | null; currentStreak: number; longestStreak: number };
+  /** `days`: the gym's submissions per local day. `accepted`: its Accepted submissions per local day.
+   *  `outside`: the same two for each linked platform (shared/outside.ts), on the days that platform counts by.
+   *  The streaks and `lastAccepted` count the gym and every platform.
+   *  `acceptedFrom`: a platform's `accepted` is whole from this day on (null: on every day); before it, a day with
+   *  submissions has at least the accepted listed, and none listed means not known, never 0. */
+  calendar: {
+    days: Record<string, number>; accepted: Record<string, number>; lastAccepted: string | null; currentStreak: number; longestStreak: number;
+    outside: { id: string; name: string; note: string | null; handle: string; at: string | null; error: string | null; days: Record<string, number>; accepted: Record<string, number>; acceptedFrom: string | null }[];
+  };
   /** Mean score of the solved problems, rounded; null when nothing is solved. */
   avgScoreSolved: number | null;
   mistakes: MistakeRow[];
@@ -73,6 +82,7 @@ export interface StatsInput {
   mistakes: Mistake[];
   taxonomy: Taxonomy;
   config: Config;
+  outside?: Outside;
   now?: Date;
 }
 
@@ -133,6 +143,7 @@ export function computeStats(input: StatsInput): Stats {
         timeToAcSec: firstAc ? firstAc.secondsSinceOpen : null,
         firstActivity: times[0] ?? null,
         lastActivity: times[times.length - 1] ?? null,
+        source: m.source ?? null,
       };
     });
 
@@ -172,7 +183,16 @@ export function computeStats(input: StatsInput): Stats {
   for (const s of submissions) days[localDay(s.ts)] = (days[localDay(s.ts)] ?? 0) + 1;
   const accepted: Record<string, number> = {};
   for (const s of submissions) if (s.verdict === 'AC') accepted[localDay(s.ts)] = (accepted[localDay(s.ts)] ?? 0) + 1;
-  const sorted = Object.keys(days).sort();
+  const outside = PLATFORMS.flatMap(({ id, name, note }) => {
+    const p = input.outside?.[id];
+    if (!p) return [];
+    const ok: Record<string, number> = {};
+    for (const day of Object.values(p.ac)) ok[day] = (ok[day] ?? 0) + 1;
+    return [{ id, name, note, handle: p.handle, at: p.at, error: p.error, days: p.days, accepted: ok, acceptedFrom: p.acFrom ?? null }];
+  });
+  // a day with a submission anywhere keeps the streak (owner, 2026-12-12); mastery and scores stay the gym's own
+  const anyDay = new Set([days, ...outside.map((o) => o.days)].flatMap((d) => Object.keys(d)));
+  const sorted = [...anyDay].sort();
   let longest = 0;
   let run = 0;
   let prev: string | null = null;
@@ -182,9 +202,9 @@ export function computeStats(input: StatsInput): Stats {
     prev = d;
   }
   const today = localDay(now);
-  let cursor = days[today] ? today : dayShift(today, -1); // today not yet practised does not break the streak
+  let cursor = anyDay.has(today) ? today : dayShift(today, -1); // today not yet practised does not break the streak
   let current = 0;
-  while (days[cursor]) {
+  while (anyDay.has(cursor)) {
     current++;
     cursor = dayShift(cursor, -1);
   }
@@ -248,7 +268,10 @@ export function computeStats(input: StatsInput): Stats {
     generatedAt: now.toISOString(),
     problems: rows,
     topics,
-    calendar: { days, accepted, lastAccepted: Object.keys(accepted).sort().pop() ?? null, currentStreak: current, longestStreak: longest },
+    calendar: {
+      days, accepted, lastAccepted: [accepted, ...outside.map((o) => o.accepted)].flatMap((d) => Object.keys(d)).sort().pop() ?? null,
+      currentStreak: current, longestStreak: longest, outside,
+    },
     avgScoreSolved: solvedScores.length ? Math.round(solvedScores.reduce((a, b) => a + b, 0) / solvedScores.length) : null,
     mistakes: mistakeRows,
     mistakeWeeks,
@@ -264,6 +287,7 @@ export function loadStats(now?: Date): Stats {
     mistakes: loadMistakes(),
     taxonomy: loadTaxonomy(),
     config: loadConfig(),
+    outside: loadOutside(),
     now,
   });
 }

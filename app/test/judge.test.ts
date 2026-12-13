@@ -95,8 +95,10 @@ test('naive.cpp fails on all three seed problems', async () => {
   }
 });
 
-test('two buggy programs compile and show the uninitialised-variable warning', () => {
-  for (const [file, name] of [['uninit-1.cpp', 'last'], ['uninit-2.cpp', 'dup']]) {
+test('Appendix D programs compile and show the uninitialised-variable warning', () => {
+  // the public copy ships its own two programs (uninit-1/2.cpp) in place of these (scripts/release.mjs)
+  const own = fs.existsSync(path.join(APP_DIR, 'test', 'fixtures', 'appendix-d1.cpp'));
+  for (const [file, name] of [[own ? 'appendix-d1.cpp' : 'uninit-1.cpp', 'last'], [own ? 'appendix-d2.cpp' : 'uninit-2.cpp', 'dup']]) {
     const c = compile(fixture(file));
     assert.equal(c.ok, true);
     const w = c.diagnostics.filter((d) => d.severity === 'warning');
@@ -285,4 +287,21 @@ test('build-problem: hand-typed outputs are replaced, a passing naive fails the 
   w('tests/08-max.in', '49\n');
   w('problem.md', '(The statement, in plain words.)\n\n## Input Format\n');
   await assert.rejects(buildProblem(id), /draft placeholder text/);
+});
+
+test('gym trace runs one C++ file of the gym under the judge and prints what it printed', () => {
+  const dir = path.join(GYM_DIR, 'visuals', 'src');
+  fs.mkdirSync(dir, { recursive: true });
+  fs.writeFileSync(path.join(dir, 'sum.cpp'), '#include <bits/stdc++.h>\nusing namespace std;\nint main() { int n, s = 0; cin >> n; for (int i = 1; i <= n; i++) { s += i; cout << "i=" << i << " s=" << s << "\\n"; } }\n');
+  fs.writeFileSync(path.join(dir, 'in.txt'), '3\n');
+  const ok = gym('trace', path.join(dir, 'sum.cpp'), '--input', path.join(dir, 'in.txt'));
+  assert.equal(ok.status, 0, ok.stderr);
+  assert.equal(ok.stdout, 'i=1 s=1\ni=2 s=3\ni=3 s=6\n');
+  fs.writeFileSync(path.join(dir, 'broken.cpp'), 'int main() { return x; }\n');
+  const broken = gym('trace', path.join(dir, 'broken.cpp'));
+  assert.equal(broken.status, 1);
+  assert.match(broken.stderr, /visuals\/src\/broken\.cpp does not compile/);
+  const outside = gym('trace', path.join(APP_DIR, 'test', 'fixtures', 'stub-coach.js'));
+  assert.equal(outside.status, 2);
+  assert.match(outside.stderr, /a \.cpp file inside the gym/);
 });

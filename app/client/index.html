@@ -8,6 +8,21 @@
   </head>
   <body>
     <div id="root"></div>
+    <!-- The launch splash. Static, so it is on screen before the script is: src/shell/splash.ts runs it, src/styles/shell.css
+         draws it. --i is the order of drawing: the plates, then the bar between them. The five parts (x, y, width, height in the mark's 32 units) are MARK's in src/App.tsx (test/ui/check-shell.js holds the two copies together). -->
+    <div class="splash" aria-hidden="true">
+      <div class="splash-art">
+        <div class="splash-mark">
+          <span class="mark-bar" style="--i: 4; --x: 4; --y: 14.5; --w: 24; --h: 3"><b><u></u><i></i></b></span>
+          <span class="mark-out" style="--i: 0; --x: 5; --y: 10; --w: 4; --h: 12"><b><u></u><i></i></b></span>
+          <span class="mark-in" style="--i: 1; --x: 10.5; --y: 6; --w: 4.5; --h: 20"><b><u></u><i></i></b></span>
+          <span class="mark-in" style="--i: 2; --x: 17; --y: 6; --w: 4.5; --h: 20"><b><u></u><i></i></b></span>
+          <span class="mark-out" style="--i: 3; --x: 23; --y: 10; --w: 4; --h: 12"><b><u></u><i></i></b></span>
+        </div>
+        <div class="splash-word"><span style="--i: 0">D</span><span style="--i: 1">S</span><span style="--i: 2">A</span><span style="--i: 3"> </span><span style="--i: 4">G</span><span style="--i: 5">y</span><span style="--i: 6">m</span></div>
+        <div class="splash-line"><i></i></div>
+      </div>
+    </div>
     <script type="module" src="/src/main.tsx"></script>
   </body>
 </html>

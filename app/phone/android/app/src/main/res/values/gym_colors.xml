@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The gym's colours (client/src/styles/tokens.css): keep them equal. -->
+<resources>
+    <color name="ground">#0D0D0E</color>
+    <color name="surface">#151516</color>
+    <color name="raised">#1C1C1E</color>
+    <color name="line_strong">#3D3D42</color>
+    <color name="text">#F1EFEA</color>
+    <color name="text2">#B9B7B1</color>
+    <color name="text3">#96948F</color>
+    <color name="accent">#F4F1EA</color>
+    <color name="on_accent">#0B0C0E</color>
+    <!-- press overlays (Android ripples; the web page uses hover and active fills instead) -->
+    <color name="press">#33FFFFFF</color>
+    <color name="press_on_accent">#33000000</color>
+</resources>

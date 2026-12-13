@@ -2,30 +2,37 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { api, onMessage } from './api';
 import { Dashboard } from './pages/dashboard/Dashboard';
+import { type ContestData, ContestBar, Contests } from './pages/contests/Contests';
 import { Learnings } from './pages/learnings/Learnings';
 import { Notes } from './pages/notes/Notes';
 import { Practice } from './pages/practice/Practice';
 import { Problems } from './pages/problems/Problems';
 import { CoachDock, type DockHandle } from './shell/CoachDock';
-import { clamp, DOCK, dockAt, dockMax, isSize, resetLayout, usePane } from './shell/layout';
+import { SetupForm, SetupGate, type SetupInfo } from './shell/Setup';
+import { clamp, DOCK, dockAt, dockMax, isSide, isSize, resetLayout, type Side, usePane } from './shell/layout';
 import { SHORTCUTS, useShortcuts } from './shell/shortcuts';
+import { splashLoaded } from './shell/splash';
 import { ViewBoundary } from './shell/ViewBoundary';
+import { UpdateCard } from './shell/UpdateCard';
 import { HeaderSlots } from './shell/ViewHeader';
 import { Button, Chip, clock, dayTime, DialogHost, Keys, Level, openDialog, ProblemRefs, Switch, toast, ToastHost, TooltipHost, topicName } from './ui';
-import { Dumbbell, Grid3x3, LayoutPanelLeft, ListChecks, Network, NotebookPen, Settings2, Timer as TimerIcon } from './ui/icons';
+import { Dumbbell, Grid3x3, LayoutPanelLeft, ListChecks, Network, NotebookPen, Settings2, Timer as TimerIcon, Trophy, UserRound } from './ui/icons';
 import { useNow } from './util';
 
 export interface ProblemRow {
   id: string; title: string; topic: string; topics: string[]; level: number; status: string; verdict: string | null;
   score: number | null; wrong: number; submissions: number; hints: number; reveals: number; firstAcTs: string | null;
   timeToAcSec: number | null; firstActivity: string | null; lastActivity: string | null; why: string;
+  source: { platform: string; num: string; difficulty: string; url: string } | null;
 }
 export interface Boot {
   problems: ProblemRow[];
   state: { currentProblem: string | null };
   taxonomy: { topicGroups: { group: string; topics: string[] }[]; mistakeTags: { tag: string; meaning: string }[] };
   settings: { coachReviews: boolean; scoring: any };
+  setupDone: boolean;
   coach: { available: boolean; busy: boolean; reason?: string };
+  tabs: { id: string; title: string; live: boolean }[];
 }
 
 export const VIEWS = [
@@ -34,6 +41,7 @@ export const VIEWS = [
   { id: 'notes', label: 'Notes', icon: Network },
   { id: 'dashboard', label: 'Dashboard', icon: Grid3x3 },
   { id: 'learnings', label: 'Learnings', icon: NotebookPen },
+  { id: 'contests', label: 'Contests', icon: Trophy },
 ] as const;
 export type View = (typeof VIEWS)[number]['id'];
 const viewFromHash = (): View => VIEWS.find((v) => location.hash === `#/${v.id}`)?.id ?? 'practice';
@@ -64,15 +72,19 @@ function Timer({ onPractice, title, openedAt }: { onPractice: boolean; title: st
   return <a className="timer" href="#/practice" data-tip={tip} aria-label={`${title}: back to Practice`}><TimerIcon aria-hidden="true" /><span className="timer-name">{title}</span>{!days && count}</a>;
 }
 
-function SettingsBody({ reviews, onReviews, close }: { reviews: boolean; onReviews(on: boolean): void; close(): void }) {
+function SettingsBody({ reviews, onReviews, side, onSide, close, onProfile }: { reviews: boolean; onReviews(on: boolean): void; side: Side; onSide(to: Side): void; close(): void; onProfile(): void }) {
   const [on, setOn] = useState(reviews);
+  const [left, setLeft] = useState(side === 'left'); // a copy, as `on` is: the dialog keeps the props it opened with
   const keys: [string, string][] = [
-    ...VIEWS.map((v, i): [string, string] => [v.label, SHORTCUTS.views[i]]), ['Coach dock', SHORTCUTS.dock], ['Hint', SHORTCUTS.hint],
+    ...VIEWS.map((v, i): [string, string] => [v.label, SHORTCUTS.views[i]]), ['Coach dock', SHORTCUTS.dock], ['Grow dock', left ? SHORTCUTS.dockShut : SHORTCUTS.dockGrow], ['Collapse dock', left ? SHORTCUTS.dockGrow : SHORTCUTS.dockShut], ['Dock normal size', SHORTCUTS.dockNormal], ['Dock to the left', SHORTCUTS.dockLeft], ['Dock to the right', SHORTCUTS.dockRight], ['Next dock tab', SHORTCUTS.tabs], ['Previous dock tab', SHORTCUTS.tabsBack], ['Hint', SHORTCUTS.hint],
     ['New problem', SHORTCUTS.newProblem], ['Run', 'Ctrl+Enter'], ['Submit', 'Ctrl+Shift+Enter'], ['Settings', SHORTCUTS.settings],
   ];
   return (
     <>
       <Switch checked={on} onChange={(v) => { setOn(v); onReviews(v); }} tip="The coach reviews every submission">Auto-review</Switch>
+      {/* in Settings, not the dock's header: a sixth button there cut the Advice tab's "new" off at the dock's default width */}
+      <Switch checked={left} onChange={(v) => { setLeft(v); onSide(v ? 'left' : 'right'); }} tip="Left of the page, next to the rail">Coach dock on the left</Switch>
+      <Button icon={UserRound} data-action="profile" onClick={onProfile}>Profile, handles and agent</Button>
       <dl className="keys-list">{keys.map(([what, combo]) => <div key={what}><dt>{what}</dt><dd><Keys combo={combo} /></dd></div>)}</dl>
       <div className="dialog-foot"><Button variant="primary" data-autofocus onClick={close}>Done<Keys combo="Esc" /></Button></div>
     </>
@@ -86,9 +98,12 @@ export function App() {
   const [current, setCurrent] = useState<string | null>(null);
   const [openedAt, setOpenedAt] = useState<string | null>(null);
   const [dataVersion, setDataVersion] = useState(0);
+  const [contests, setContests] = useState<ContestData | null>(null);
+  useEffect(() => { api<ContestData>('GET', 'contests').then(setContests, () => {}); }, [dataVersion]); // the server reads the lists; `changed` says when
   const [dockOpen, setDockOpen] = useState(true); // session-only on purpose: the coach is open on every launch
   const [dockFull, setDockFull] = useState(false); // the coach has the whole window (the main view is closed); session-only too
   const [dockW, setDockW] = usePane<number | null>(DOCK.key, null, isSize); // null: the design's --dock-w
+  const [side, setSide] = usePane<Side>('gym.dockSide', 'right', isSide); // remembered; Reset puts the dock back on the right
   // the dock's limit depends on the window's width: render again when the window is resized (maximised after launch, snapped to half the screen)
   const [, setWinW] = useState(innerWidth);
   useEffect(() => {
@@ -117,6 +132,7 @@ export function App() {
 
   useEffect(() => {
     api<Boot>('GET', 'boot').then((b) => {
+      splashLoaded(3);
       setBoot(b);
       // home screen: the problem he was on, else the first one not yet solved
       const known = b.problems.find((p) => p.id === b.state.currentProblem);
@@ -125,7 +141,7 @@ export function App() {
     const onHash = () => setView(viewFromHash());
     addEventListener('hashchange', onHash);
     const off = onMessage((msg) => {
-      if (msg.t === 'changed') {
+      if (msg.t === 'changed' && !msg.what?.every((w: string) => w === 'advice' || w === 'visuals')) { // the Advice and Visuals tabs load their own cards
         refresh();
         setDataVersion((v) => v + 1);
       }
@@ -145,16 +161,29 @@ export function App() {
     };
   }, [refresh, open]);
 
+  useEffect(() => { if (boot || error) splashLoaded(4); }, [boot, error]); // the launch splash waits for the first full frame, or for "Cannot reach the DSA Gym server"
+
   const setReviews = (on: boolean) => api<{ coachReviews: boolean }>('POST', 'settings', { coachReviews: on }).then(
     (r) => setBoot((b) => b && { ...b, settings: { ...b.settings, coachReviews: r.coachReviews } }),
     (e) => toast({ tone: 'error', message: `Could not save the setting: ${e.message}` }),
   );
   const settings = () => {
     if (!boot) return;
-    void openDialog({ title: 'Settings', icon: Settings2, render: (close) => <SettingsBody reviews={boot.settings.coachReviews} onReviews={setReviews} close={() => close(null)} /> });
+    void openDialog({ title: 'Settings', icon: Settings2, render: (close) => <SettingsBody reviews={boot.settings.coachReviews} onReviews={setReviews} side={side} onSide={setSide} close={() => close(null)} onProfile={() => { close(null); profile(); }} /> });
   };
+  // handles and agent, after the first run: the same form as the first-run screen, in a dialog (another agent restarts the dock)
+  const profile = () => api<SetupInfo>('GET', 'setup').then(
+    (info) => void openDialog({ title: 'Profile, handles and agent', icon: UserRound, render: (close) => <SetupForm info={info} onCancel={() => close(null)} onSaved={() => { close(null); toast({ tone: 'ok', message: 'Saved' }); refresh(); }} /> }),
+    (e) => toast({ tone: 'error', message: `Could not load the profile: ${e.message}` }),
+  );
   useShortcuts({
     view: (i) => go(VIEWS[i].id), toggleDock: () => { setDockOpen((o) => !o); setDockFull(false); }, settings,
+    side: setSide,
+    dock: (to) => {
+      if (to === 'grow' && dockOpen) return setDockFull(true);
+      setDockOpen(to !== 'shut');
+      setDockFull(false);
+    },
     hint: () => dock.current?.hint(), newProblem: () => dock.current?.newProblem(), // from the collapsed rail too
   });
   const refs = useMemo(() => ({ problems: boot?.problems ?? [], open }), [boot, open]);
@@ -170,9 +199,10 @@ export function App() {
   };
 
   if (error && !boot) return <div className="fatal">Cannot reach the DSA Gym server: {error}</div>;
+  if (boot && !boot.setupDone) return <><SetupGate onDone={refresh} /><DialogHost /><ToastHost /><TooltipHost /></>; // first run: the app waits for the answers
 
   return (
-    <div className={`app${boot && dockOpen && dockFull ? ' is-coach-full' : ''}`}>
+    <div className={`app${boot && dockOpen && dockFull ? ' is-coach-full' : ''}${side === 'left' ? ' is-dock-left' : ''}`}>
       <nav className="rail" aria-label="Views">
         <span className="rail-brand" data-tip="DSA Gym">{MARK}</span>
         {VIEWS.map((v, i) => (
@@ -195,6 +225,8 @@ export function App() {
           {VIEWS.map((v) => <div key={v.id} className="vh-slot" hidden={view !== v.id} ref={slotRef(v.id)} />)}
           <Timer onPractice={view === 'practice'} title={title} openedAt={openedAt} />
         </header>
+        {/* keyed: it reads his filters when it mounts, so it mounts again when he leaves the page that changes them; quiet there, the notices go on */}
+        <ContestBar key={view === 'contests' ? 'page' : 'bar'} quiet={view === 'contests'} data={contests} onOpen={() => go('contests')} />
         <HeaderSlots.Provider value={slots}>
           <ProblemRefs.Provider value={refs}>
             {!boot ? <div className="views"><div className="view pad muted">Loading…</div></div> : (
@@ -203,32 +235,36 @@ export function App() {
                     so a view switch (Ctrl+1..5 works from inside text fields too) never throws away a draft, a filter or a sort .
                     Each view sits in its own boundary: one that throws shows an error block, and the rail, top bar and coach dock stay */}
                 <div className="view" data-view="practice" hidden={view !== 'practice'}>
-                  <ViewBoundary name="Practice"><Practice boot={boot} problemId={current} visible={view === 'practice'} dataVersion={dataVersion} onOpened={setOpenedAt} onChanged={refresh} onBrowse={() => go('problems')} /></ViewBoundary>
+                  <ViewBoundary name="Practice"><Practice boot={boot} problemId={current} visible={view === 'practice'} dataVersion={dataVersion} onOpened={setOpenedAt} onChanged={refresh} onOpen={open} onBrowse={() => go('problems')} /></ViewBoundary>
                 </div>
                 {visited.has('problems') && <div className="view" data-view="problems" hidden={view !== 'problems'}><ViewBoundary name="Problems"><Problems boot={boot} current={current} onOpen={open} /></ViewBoundary></div>}
                 {visited.has('notes') && <div className="view" data-view="notes" hidden={view !== 'notes'}><ViewBoundary name="Notes"><Notes dataVersion={dataVersion} /></ViewBoundary></div>}
                 {visited.has('dashboard') && <div className="view" data-view="dashboard" hidden={view !== 'dashboard'}><ViewBoundary name="Dashboard"><Dashboard dataVersion={dataVersion} current={current} /></ViewBoundary></div>}
                 {visited.has('learnings') && <div className="view" data-view="learnings" hidden={view !== 'learnings'}><ViewBoundary name="Learnings"><Learnings dataVersion={dataVersion} /></ViewBoundary></div>}
+                {visited.has('contests') && <div className="view" data-view="contests" hidden={view !== 'contests'}><ViewBoundary name="Contests"><Contests data={contests} onSynced={setContests} /></ViewBoundary></div>}
               </div>
             )}
           </ProblemRefs.Provider>
         </HeaderSlots.Provider>
       </main>
       {boot && (
-        <CoachDock ref={dock} boot={boot} open={dockOpen} full={dockOpen && dockFull} width={dockW === null ? null : Math.min(dockW, dockMax())} reviews={boot.settings.coachReviews}
+        <ProblemRefs.Provider value={refs}>{/* problem ids in the Advice tab render as chips */}
+        <CoachDock ref={dock} boot={boot} problem={current} side={side} open={dockOpen} full={dockOpen && dockFull} width={dockW === null ? null : Math.min(dockW, dockMax())} reviews={boot.settings.coachReviews}
           onToggle={() => { setDockOpen((o) => !o); setDockFull(false); }} onFull={() => setDockFull((f) => !f)} onReviews={(on) => void setReviews(on)}
           onResize={(d) => { setDockFull(false); setDockW((w) => clamp((w ?? document.querySelector('.dock')?.getBoundingClientRect().width ?? DOCK.min) + d, DOCK.min, dockMax())); }}
           onResizeTo={(x) => {
             if (dragFrom.current === undefined) dragFrom.current = dockW; // a drag begins
-            const to = dockAt(x);
+            const to = dockAt(x, side);
             setDockFull(to === 'full');
             if (typeof to === 'number') return setDockW(to);
             setDockW(dragFrom.current); // closed or collapsed by this drag: the width from before it is the one to come back to
             if (to === 'collapsed') { setDockOpen(false); dragFrom.current = undefined; } // the divider goes with the open dock, so the drag ends here
           }}
           onResizeEnd={() => { dragFrom.current = undefined; }} />
+        </ProblemRefs.Provider>
       )}
       <DialogHost />
+      <UpdateCard />
       <ToastHost />
       <TooltipHost />
     </div>

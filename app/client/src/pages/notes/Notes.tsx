@@ -2,17 +2,17 @@
 // or as an outline (the same tree as a foldable document). The note panel shows and edits the selected branch.
 // The coach edits the same files; a change on disk reloads the graph and never touches text being edited.
 import type React from 'react';
-import { useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { api } from '../../api';
 import { ViewHeader } from '../../shell/ViewHeader';
 import { usePane } from '../../shell/layout';
 import { BlockError, Button, Chip, confirmDialog, EmptyState, IconButton, Keys, openDialog, ProblemRefs, Skeleton, toast } from '../../ui';
-import { Eye, FileText, Layers, List, Maximize, Minus, Network, Plus, Search, X } from '../../ui/icons';
+import { Eye, FileText, Layers, List, Maximize, Minus, Network, Pencil, Plus, Search, X } from '../../ui/icons';
 import { Divider, isStringOrNull, useStored } from '../../util';
 import { Graph } from './Graph';
 import { type Edit, isDirty, NoteEditor, NoteView, type Pick } from './NotePanel';
 import { Outline } from './Outline';
-import { ancestors, at, buildTree, countBranches, editDoc, findNode, layout, type NoteDoc, type NoteFile, slug, STARTER, type TNode, TOPIC, walk } from './tree';
+import { ancestors, at, buildTree, countBranches, editDoc, findNode, layout, moveNode, type NoteDoc, type NoteFile, slug, STARTER, type TNode, TOPIC, walk } from './tree';
 import './notes.css';
 
 const DEPTHS = [1, 2, 3, 99] as const; // 99 = All
@@ -53,6 +53,11 @@ function NewTopicForm({ existing, close }: { existing: string[]; close(v: string
 }
 
 /** A stored edit has the fields this page reads (guard for useStored). */
+type Writes = (readonly [string, NoteDoc | null])[]; // whole files to save, in order; null: the file goes away
+/** A change made on the map and how to take it back: the files as they were, and (as text) as the change left them. */
+interface Undo { what: string; before: Writes; after: (readonly [string, string | null])[]; select: string; close?(): void } // close: takes its toast (with the Undo button) off the screen // select: the node it was done to
+const asText = (doc?: NoteDoc | null) => (doc ? JSON.stringify(doc) : null);
+const isShare = (v: unknown) => v === null || (typeof v === 'number' && v >= 0.2 && v <= 0.8); // a stored share of the height
 const isEdit = (v: unknown) => v === null || (typeof v === 'object' && Array.isArray((v as Edit).path)
   && (['topic', 'title', 'body', 'origTitle', 'origBody'] as const).every((k) => typeof (v as Edit)[k] === 'string'));
 
@@ -63,16 +68,34 @@ export function Notes({ dataVersion }: { dataVersion: number }) {
   const [openIds, setOpenIds] = useStored<string[] | null>('notes.open', null, (v) => v === null || (Array.isArray(v) && v.every((x) => typeof x === 'string'))); // null: every topic open, nothing deeper
   const [sel, setSel] = useStored<string | null>('notes.sel', null, isStringOrNull);
   const [mode, setMode] = useStored<'graph' | 'outline'>('notes.mode', 'graph', (v) => v === 'graph' || v === 'outline');
+  const [dir, setDir] = useStored<'lr' | 'tb'>('notes.dir', 'lr', (v) => v === 'lr' || v === 'tb'); // the graph grows left to right, or top down with notes/ on top
   const [q, setQ] = useState('');
   // the edit is stored, so typed text survives a page reload (F5 in the app window); it is rebased on the file when it loads
   const [edit, setEdit] = useStored<Edit | null>('notes.edit', null, isEdit);
   const editRef = useRef(edit);
+  const waits = useRef<(() => void) | null>(null); // closes the "not saved" toast of leave()
   editRef.current = edit;
+  useEffect(() => { if (!edit) waits.current?.(); }, [edit]); // saved or cancelled: nothing waits any more
   const [fit, setFit] = useState(1);
   const [zoom, setZoom] = useState<number | null>(null); // null: fitted to the pane
   const [panelW, setPanelW] = usePane('notes.panel', 0.42);
+  // In a narrow view the note sits under the graph (notes.css, the 900 px container query): its handle then sets the
+  // note's share of the height, one share for reading and one for writing. null: the design's 38% and 58%.
+  const [sheet, setSheet] = usePane<number | null>('notes.sheet', null, isShare);
+  const [sheetEdit, setSheetEdit] = usePane<number | null>('notes.sheetEdit', null, isShare);
+  const [stacked, setStacked] = useState(false);
   const root = useRef<HTMLDivElement>(null);
   const split = useRef<HTMLDivElement>(null);
+  const some = !!files?.length; // the split exists once there is a note
+  useLayoutEffect(() => {
+    const el = split.current;
+    if (!el) return;
+    const see = () => setStacked(getComputedStyle(el).getPropertyValue('--stacked').trim() === '1'); // set by the container query itself
+    see();
+    const ro = new ResizeObserver(see);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [some]);
   const search = useRef<HTMLInputElement>(null);
   const focusSel = useRef(false);
 
@@ -138,6 +161,7 @@ export function Notes({ dataVersion }: { dataVersion: number }) {
   const { items, bottom } = useMemo(() => layout(topics, isOpen, show), [topics, isOpen, show]);
 
   const editing = !!edit;
+  const waiting = !!edit && (edit.saving || isDirty(edit)); // typed text: the map dims and waits for Save or Cancel
   // the panel always shows a note: the selection, else the first topic
   const node = edit ? findNode(topics, edit.id ?? draftId) : findNode(topics, sel) ?? topics[0] ?? null;
   const lit = useMemo(() => new Set([...ancestors(node), ...(node ? [node] : [])].map((n) => n.id)), [node]);
@@ -150,8 +174,25 @@ export function Notes({ dataVersion }: { dataVersion: number }) {
     return [...s];
   });
   const toggle = (id: string) => { setZoom(null); setOpen((s) => (s.has(id) ? s.delete(id) : s.add(id))); };
+  /** The map stays his while the editor is open ("you made the clicking or anything in the graph not possible", 2026-12-11:
+   *  an editor with nothing typed had come back at each reload, and every action on the map was dropped without a word).
+   *  Nothing typed: the editor closes and the action goes on. Typed text: the action waits, and a toast says for what. */
+  const leave = () => {
+    const e = editRef.current;
+    if (!e) return true;
+    if (e.saving) return false;
+    if (isDirty(e)) {
+      waits.current?.(); // one such toast at a time
+      waits.current = toast({ tone: 'info', icon: Pencil, message: <><b>{e.title || 'The new branch'}</b> is not saved yet.</>, action: { label: 'Save', run: () => void save() } });
+      return false;
+    }
+    editRef.current = null; // what runs next in this same tick must find no editor
+    setEdit(null);
+    return true;
+  };
   const select = (id: string | null) => {
-    if (editRef.current) return; // the editor owns the panel until Save or Cancel
+    if (editRef.current && id === node?.id) return; // the note in the editor: the panel shows it already
+    if (!leave()) return;
     setSel(id);
     const n = findNode(topics, id);
     if (n && n.parent && ancestors(n).some((a) => !openSet.has(a.id))) setOpen((s) => ancestors(n).forEach((a) => s.add(a.id)));
@@ -165,16 +206,63 @@ export function Notes({ dataVersion }: { dataVersion: number }) {
 
   // ---- writes ----
   const put = (topic: string, doc: NoteDoc, version: string | null) => api<{ version: string }>('PUT', `notes/${topic}`, { doc, base: version });
-  /** A structural change (move, delete) made on the latest copy; a change on disk in between gives 409 and a reload. */
-  const mutate = async (topic: string, change: (doc: NoteDoc) => NoteDoc) => {
-    const f = fileOf(topic);
-    if (!f) return;
+  /** Saves trees in order, each on the version `list` has of it. */
+  const writeAll = async (writes: Writes, list: NoteFile[]) => {
+    for (const [t, doc] of writes) {
+      const v = list.find((f) => f.topic === t)?.version ?? null;
+      if (doc) await put(t, doc, v);
+      else if (v !== null) await api('DELETE', `notes/${t}`);
+    }
+  };
+  /** A change to the tree made on the map (a move, a new order, a delete): saved, and remembered so that Ctrl+Z takes
+   *  it back (owner, 2026-12-11: "add ctrl+z to the maps"). Gives the files after it; throws when a save fails (a
+   *  change on disk in between gives 409). */
+  const undos = useRef<Undo[]>([]);
+  const remember = (what: string, select: string, before: Writes, now: NoteFile[] | null) => {
+    if (now) undos.current = [...undos.current.slice(-19), { what, before, after: before.map(([t]) => [t, asText(now.find((f) => f.topic === t)?.doc)] as const), select }];
+  };
+  const commit = async (what: string, select: string, writes: Writes) => {
+    const list = files ?? [];
+    const before = writes.map(([t]) => [t, list.find((f) => f.topic === t)?.doc ?? null] as const).reverse(); // taken back in the opposite order
+    await writeAll(writes, list);
+    const now = await load();
+    remember(what, select, before, now);
+    return now;
+  };
+  /** Takes back a change of the map: the last one, or `u`. Whole files are written back, so only while they are still
+   *  as that change left them. Text typed in the editor is never undone from here: it has its own Ctrl+Z. */
+  const undo = async (u: Undo | undefined = undos.current[undos.current.length - 1]) => {
+    if (!u || !undos.current.includes(u) || !leave()) return;
+    undos.current = undos.current.filter((x) => x !== u);
+    u.close?.(); // its "Moved ... Undo" toast would offer an undo that is already done
+    const cur = await load();
+    if (!cur) return;
+    if (u.after.some(([t, a]) => asText(cur.find((f) => f.topic === t)?.doc) !== a)) {
+      undos.current.forEach((x) => x.close?.());
+      undos.current = [];
+      return void toast({ tone: 'error', message: <>The notes changed after that, so <b>{u.what}</b> was not undone.</> });
+    }
     try {
-      await put(topic, change(f.doc), f.version);
+      await writeAll(u.before, cur);
     } catch (e: any) {
-      toast({ tone: 'error', message: <>Could not save <code>notes/{topic}.md</code>: {e.message}</> });
+      toast({ tone: 'error', message: <>Could not undo: {e.message}</> });
+      return void await load();
     }
     await load();
+    setSel(u.select);
+    toast({ message: <>Undone: {u.what}</>, timeout: 4000 });
+  };
+  const mutate = async (what: string, n: TNode, change: (doc: NoteDoc) => NoteDoc) => {
+    const f = fileOf(n.topic), topic = n.topic;
+    if (!f) return;
+    const next = change(f.doc);
+    if (asText(next) === asText(f.doc)) return; // the first branch moved up: nothing to save, nothing to undo
+    try {
+      await commit(what, n.id, [[topic, next]]);
+    } catch (e: any) {
+      toast({ tone: 'error', message: <>Could not save <code>notes/{topic}.md</code>: {e.message}</> });
+      await load();
+    }
   };
 
   const startEdit = (n: TNode) => {
@@ -184,7 +272,7 @@ export function Notes({ dataVersion }: { dataVersion: number }) {
   };
   const startNew = (parent: TNode, index: number) => {
     const f = fileOf(parent.topic);
-    if (!f || editRef.current || parent.depth >= 6) return;
+    if (!f || parent.depth >= 6 || !leave()) return;
     setSel(parent.id);
     setEdit({ topic: parent.topic, id: null, parentId: parent.id, index, path: [], title: '', body: '', origTitle: '', origBody: '', base: f.version, preview: false, conflict: false, saving: false, theirs: null });
   };
@@ -226,7 +314,8 @@ export function Notes({ dataVersion }: { dataVersion: number }) {
     if (saved) setOpen((s) => ancestors(saved).forEach((a) => s.add(a.id))); // the saved branch stays in sight
     setSel(saved?.id ?? e.topic);
     setEdit(null);
-    await load();
+    // a saved branch or edit is one step for Ctrl+Z too ("you didn't gave me ctrl+z", 2026-12-11: he had added a branch)
+    remember(e.id === null ? `added ${title}` : `edited ${title}`, e.id ?? e.parentId ?? e.topic, [[e.topic, f?.doc ?? null]], await load());
   };
   const cancel = async () => {
     const e = editRef.current;
@@ -252,25 +341,55 @@ export function Notes({ dataVersion }: { dataVersion: number }) {
   });
 
   const remove = async (n: TNode) => {
+    if (!leave()) return;
     const count = walk([n]).length - 1;
     const what = count ? ` and ${count} branch${count === 1 ? '' : 'es'} under it` : '';
     if (n.depth === 0) {
       if (!await confirmDialog({ title: `Delete topic "${n.title}"?`, body: <>Deletes <code>notes/{n.topic}.md</code>{what}.</>, confirmLabel: 'Delete topic', danger: true })) return;
-      try { await api('DELETE', `notes/${n.topic}`); } catch (e: any) { toast({ tone: 'error', message: e.message }); }
+      try { await commit(`deleted topic ${n.title}`, n.id, [[n.topic, null]]); } catch (e: any) { toast({ tone: 'error', message: e.message }); await load(); }
       setSel(null);
-      await load();
       return;
     }
     if (!await confirmDialog({ title: `Delete "${n.title}"?`, body: <>Removes the branch{what} from <code>notes/{n.topic}.md</code>.</>, confirmLabel: 'Delete', danger: true })) return;
+    await mutate(`deleted ${n.title}`, n, (doc) => editDoc(doc, n.path, (l, i) => l.splice(i, 1)));
     setSel(n.parent!.id);
-    await mutate(n.topic, (doc) => editDoc(doc, n.path, (l, i) => l.splice(i, 1)));
   };
-  const move = (n: TNode, d: -1 | 1) => mutate(n.topic, (doc) => editDoc(doc, n.path, (l, i) => {
+  const move = (n: TNode, d: -1 | 1) => leave() && mutate(`moved ${n.title} ${d < 0 ? 'up' : 'down'}`, n, (doc) => editDoc(doc, n.path, (l, i) => {
     if (i + d >= 0 && i + d < l.length) l.splice(i + d, 0, l.splice(i, 1)[0]);
   }));
 
+  /** A node dropped on another in the graph: it hangs there with everything under it (`to` null: under `notes/`, as a
+   *  topic of its own). Nothing is asked first; Ctrl+Z or the toast's Undo puts every file back as it was. */
+  const relink = async (id: string, to: string | null) => {
+    // read from `base`: a branch not yet saved sits in `topics`, and it shifts the paths of the branches after it
+    const src = findNode(base, id), dst = to === null ? null : findNode(base, to);
+    if (!files || !src || (to !== null && !dst) || !leave()) return;
+    const plan = moveNode(files, src, dst);
+    if (typeof plan === 'string') return void (plan && toast({ tone: 'error', message: plan }));
+    let now: NoteFile[] | null;
+    try {
+      now = await commit(`moved ${src.title}`, src.id, plan.writes); // where it goes is saved first, so a failure half-way leaves a copy, never a loss
+    } catch (e: any) {
+      toast({ tone: 'error', message: <>The move did not finish: {e.message} Look at both notes: nothing is lost, the branch may be in both.</> });
+      return void await load();
+    }
+    const mine = now && undos.current[undos.current.length - 1]; // no entry when the files could not be read back
+    const f = now?.find((x) => x.topic === plan.at.topic);
+    const moved = f && walk(buildTree([f], problems)).find((n) => n.path.join() === plan.at.path.join());
+    if (moved) {
+      setOpenIds((prev) => prev && prev.map((x) => (x === src.id || x.startsWith(`${src.id}/`) ? moved.id + x.slice(src.id.length) : x)));
+      setOpen((s) => ancestors(moved).forEach((a) => s.add(a.id)));
+      setSel(moved.id);
+    }
+    const close = toast({
+      tone: 'ok', message: <>Moved <b>{src.title}</b> {dst ? <>under <b>{dst.title}</b></> : <>out as its own topic</>}</>,
+      action: mine ? { label: 'Undo', run: () => void undo(mine) } : undefined, // `undo` reads only refs and the server: a toast of an older render may call it
+    });
+    if (mine) mine.close = close;
+  };
+
   const newTopic = async () => {
-    if (editRef.current) return;
+    if (!leave()) return;
     const name = await openDialog<string>({ title: 'New topic', icon: Plus, render: (close) => <NewTopicForm existing={(files ?? []).map((f) => f.topic)} close={close} /> });
     if (!name) return;
     try {
@@ -278,7 +397,7 @@ export function Notes({ dataVersion }: { dataVersion: number }) {
     } catch (e: any) {
       return toast({ tone: 'error', message: <>Could not create <code>notes/{name}.md</code>: {e.message}</> });
     }
-    await load();
+    remember(`new topic ${name}`, latest.current.node?.id ?? name, [[name, null]], await load());
     setOpen((s) => s.add(name));
     setSel(name);
     setZoom(null);
@@ -289,10 +408,11 @@ export function Notes({ dataVersion }: { dataVersion: number }) {
   );
 
   // ---- keys (only while this view is on screen and nothing is being typed) ----
-  const latest = useRef({ items, node, topics, q });
-  latest.current = { items, node, topics, q };
-  const actions = useRef({ toggle, select, startEdit, remove, addChild, move, newTopic, setDepth, setMode, setZoom, save, cancel, patch });
-  actions.current = { toggle, select, startEdit, remove, addChild, move, newTopic, setDepth, setMode, setZoom, save, cancel, patch };
+  const tb = mode === 'graph' && dir === 'tb';
+  const latest = useRef({ items, node, topics, q, tb });
+  latest.current = { items, node, topics, q, tb };
+  const actions = useRef({ toggle, select, startEdit, remove, addChild, move, newTopic, setDepth, setMode, setZoom, save, cancel, patch, undo });
+  actions.current = { toggle, select, startEdit, remove, addChild, move, newTopic, setDepth, setMode, setZoom, save, cancel, patch, undo };
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       const el = root.current;
@@ -302,12 +422,14 @@ export function Notes({ dataVersion }: { dataVersion: number }) {
       if ((t !== document.body && !el.contains(t) && !t.closest('.topbar')) || t.closest('.popover')) return;
       const a = actions.current;
       const ed = editRef.current;
+      // typed text keeps the map's keys, and so does a branch that is not in the file yet (it is the selection, and no key can act on it)
+      const lock = !!ed && (ed.id === null || ed.saving || isDirty(ed));
       const { items: its, topics: tps } = latest.current;
       const onNode = t.dataset.select !== undefined;
       // keys act on the node with the focus ring (it becomes the selection), else on the selection
       const target = onNode ? findNode(tps, t.dataset.select!) : null;
       const n = target ?? latest.current.node;
-      if (target && !ed && target.id !== latest.current.node?.id) a.select(target.id);
+      if (target && !lock && target.id !== latest.current.node?.id) a.select(target.id);
       const mod = e.ctrlKey || e.metaKey;
       let done = true;
       if (e.key === 'Escape' && t === search.current) { setQ(''); t.blur(); }
@@ -315,10 +437,12 @@ export function Notes({ dataVersion }: { dataVersion: number }) {
       else if (ed && mod && e.key === 'Enter') void a.save();
       else if (ed && mod && (e.key === 'p' || e.key === 'P')) a.patch({ preview: !ed.preview });
       else if (ed && e.key === 'Escape') void a.cancel();
+      // the map's own undo; in a field Ctrl+Z stays the field's
+      else if (mod && !e.shiftKey && !e.altKey && (e.key === 'z' || e.key === 'Z') && !lock && !t.closest('input, textarea, select, [contenteditable="true"]')) void a.undo();
       else if (mod) done = false;
       else if (t.closest('input, textarea, select, [contenteditable="true"]')) done = false;
       else if (e.key === '/') search.current?.focus();
-      else if (ed) done = false;
+      else if (lock) done = false;
       else if (e.key === 'Escape' && latest.current.q) setQ('');
       else if (e.key === 'n' || e.key === 'N') void a.newTopic();
       else if (e.key === 'f' || e.key === 'F') a.setZoom(null);
@@ -331,9 +455,11 @@ export function Notes({ dataVersion }: { dataVersion: number }) {
       else if (e.key === 'Delete') void a.remove(n);
       else if (e.key === 'Tab' && !e.shiftKey && onNode) a.addChild(n);
       else if (e.altKey && (e.key === 'ArrowUp' || e.key === 'ArrowDown') && n.depth > 0) void a.move(n, e.key === 'ArrowUp' ? -1 : 1);
-      else if ((e.key === 'ArrowUp' || e.key === 'ArrowDown') && (onNode || t === document.body)) {
-        const nodes = its.filter((i) => i.node);
-        const i = nodes.findIndex((x) => x.id === n.id) + (e.key === 'ArrowUp' ? -1 : 1);
+      else if ((e.key === 'ArrowUp' || e.key === 'ArrowDown' || (latest.current.tb && (e.key === 'ArrowLeft' || e.key === 'ArrowRight'))) && (onNode || t === document.body)) {
+        // Up and Down step through the rows; top down each topic is a column, and Left and Right step from topic to topic
+        const side = e.key === 'ArrowLeft' || e.key === 'ArrowRight';
+        const nodes = its.filter((i) => i.node && (!side || i.depth === 0));
+        const i = nodes.findIndex((x) => (side ? x.node!.topic === n.topic : x.id === n.id)) + (e.key === 'ArrowUp' || e.key === 'ArrowLeft' ? -1 : 1);
         if (nodes[i]) { focusSel.current = true; a.select(nodes[i].id); }
       } else done = false;
       if (done) { e.preventDefault(); e.stopPropagation(); }
@@ -349,6 +475,12 @@ export function Notes({ dataVersion }: { dataVersion: number }) {
 
   // ---- render ----
   const z = zoom ?? fit;
+  const share = editing ? sheetEdit : sheet;
+  /** The handle of the note under the graph: puts the border between them at a height (client y). Each keeps a fifth. */
+  const sheetTo = (y: number) => {
+    const r = split.current!.getBoundingClientRect();
+    (editing ? setSheetEdit : setSheet)(Math.round(Math.max(0.2, Math.min(0.8, (r.bottom - y - 5) / (r.height - 10))) * 1000) / 1000);
+  };
   const header = (
     <ViewHeader view="notes">
       {!!files?.length && <div className="seg" role="group" aria-label="Notes view">
@@ -360,7 +492,7 @@ export function Notes({ dataVersion }: { dataVersion: number }) {
         <input ref={search} value={q} placeholder="Search notes" aria-label="Search notes" onChange={(e) => setQ(e.target.value)} />
         {q ? <IconButton size="sm" icon={X} label="Clear the search" kbd="Esc" className="search-clear" onClick={() => { setQ(''); search.current?.focus(); }} /> : <kbd className="kbd">/</kbd>}
       </label>
-      <Button icon={Plus} tip="New topic" tipKbd="N" onClick={() => void newTopic()} disabled={editing}><span className="btn-label">New topic</span></Button>
+      <Button icon={Plus} tip="New topic" tipKbd="N" onClick={() => void newTopic()} disabled={waiting}><span className="btn-label">New topic</span></Button>
     </ViewHeader>
   );
 
@@ -405,26 +537,32 @@ export function Notes({ dataVersion }: { dataVersion: number }) {
       onChange={patch} onSave={() => void save()} onCancel={() => void cancel()} onReload={() => void reload()} onResolve={resolve} />
   ) : node ? (
     <NoteView node={node} trail={trail} onEdit={() => startEdit(node)} onAddChild={() => addChild(node)} onAddBelow={() => addBelow(node)}
-      onMove={(d) => void move(node, d)} onDelete={() => void remove(node)} onSelect={select} onWrite={startEdit} onAsk={() => void ask(node)} />
+      onMove={(d) => void move(node, d)} onOut={() => void relink(node.id, null)}
+      onBody={(body, what) => void mutate(what, node, (doc) => (node.depth === 0 ? { ...doc, body } : editDoc(doc, node.path, (l, i) => { l[i] = { ...l[i], body }; })))} onDelete={() => void remove(node)} onSelect={select} onWrite={startEdit} onAsk={() => void ask(node)} />
   ) : null;
   const found = matches ? walk(topics).filter((n) => `${n.title}\n${n.body}`.toLowerCase().includes(query)).length : 0;
 
   return (
     <div className="view-notes" ref={root}>
       {header}
-      <div className={`notes-split${panel ? '' : ' is-solo'}${editing ? ' is-editing' : ''}`} ref={split} style={{ '--note-w': `${Math.round(panelW * 100)}%` } as React.CSSProperties}>
+      <div className={`notes-split${panel ? '' : ' is-solo'}${editing ? ' is-editing' : ''}`} ref={split}
+        style={{ '--note-w': `${Math.round(panelW * 100)}%`, ...(share === null ? null : { '--note-fr': `${share}fr`, '--graph-fr': `${1 - share}fr` }) } as React.CSSProperties}>
         {matches && !found ? (
           <section className="graph panel" aria-label="Notes graph">
             <EmptyState icon={Search} title="No match" actions={<Button icon={X} kbd="Esc" onClick={() => setQ('')}>Clear the search</Button>} />
           </section>
         ) : mode === 'graph' ? (
-          <Graph items={items} bottom={bottom} selected={node?.id ?? null} lit={lit} editing={editing} dirty={!!edit && isDirty(edit)} zoom={z}
+          <Graph items={items} bottom={bottom} selected={node?.id ?? null} lit={lit} editing={waiting} dirty={!!edit && isDirty(edit)} zoom={z} fitted={zoom === null} dir={dir}
             onFit={setFit} onZoom={(f) => setZoom((v) => Math.max(0.4, Math.min(2, (v ?? fit) * f)))}
-            onSelect={select} onToggle={toggle} onOpenProblem={openProblem} onNewTopic={() => void newTopic()} />
+            onSelect={select} onToggle={toggle} onOpenProblem={openProblem} onNewTopic={() => void newTopic()}
+            onAdd={(id) => { const n = findNode(topics, id); if (n) addChild(n); }} onMove={(id, to) => void relink(id, to)} />
         ) : (
           <Outline topics={topics} isOpen={isOpen} show={show} selected={node?.id ?? null} onToggle={toggle} onSelect={select} />
         )}
-        {panel && <Divider label="Resize the note panel" onDrag={(d) => setPanelW((w) => Math.max(0.25, Math.min(0.7, w - d / (split.current?.clientWidth || 1000))))} />}
+        {panel && (stacked
+          ? <Divider vertical label="Resize the note panel" onDragTo={sheetTo}
+              onDrag={(d) => { const v = split.current!.querySelector(':scope > .divider')!.getBoundingClientRect(); sheetTo(v.top + v.height / 2 + d); }} />
+          : <Divider label="Resize the note panel" onDrag={(d) => setPanelW((w) => Math.max(0.25, Math.min(0.7, w - d / (split.current?.clientWidth || 1000))))} />)}
         {panel}
       </div>
       <footer className="notes-foot">
@@ -435,6 +573,12 @@ export function Notes({ dataVersion }: { dataVersion: number }) {
             <span className="num zoom-pct" aria-label="Zoom">{Math.round(z * 100)}%</span>
             <IconButton size="sm" icon={Plus} label="Zoom in" onClick={() => setZoom(Math.min(2, z * 1.15))} />
             <IconButton size="sm" icon={Maximize} label="Fit to view" kbd="F" onClick={() => setZoom(null)} />
+          </span>
+        )}
+        {mode === 'graph' && (
+          <span className="seg seg-sm" role="group" aria-label="Layout">
+            <button type="button" className={dir === 'lr' ? 'is-on' : ''} aria-pressed={dir === 'lr'} data-action="notes-dir-lr" data-tip="Left to right" aria-label="Left to right" onClick={() => { setDir('lr'); setZoom(null); }}><Network className="dir-lr" aria-hidden="true" /></button>
+            <button type="button" className={dir === 'tb' ? 'is-on' : ''} aria-pressed={dir === 'tb'} data-action="notes-dir-tb" data-tip="Top down: notes/ on top" aria-label="Top down: notes/ on top" onClick={() => { setDir('tb'); setZoom(null); }}><Network aria-hidden="true" /></button>
           </span>
         )}
         <span className="depth" data-tip="How deep the tree opens" data-kbd="1-4">

@@ -2,7 +2,8 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { parseNotes } from './notes';
-import { JudgeResult, TestResult, compile, enqueue, judge, runOneTest } from './judge';
+import { JudgeResult, TestResult, compile, enqueue, judge, judgeTests, runOneTest } from './judge';
+import { LcVerdict, lcCompileText, lcMatch, lcProgram, lcRun, lcSubmit, lcWrap, notBuilt, unsupported } from './leetcode';
 import {
   GYM_DIR, P, Submission, State, isoLocal, listTests, loadEvents, loadMeta, loadState, loadSubmissions,
   logEvent, appendJsonl, saveState, writeFileAtomic, writeJson, readJson,
@@ -41,21 +42,42 @@ export function openProblem(id: string): State {
 }
 
 export interface RunOutput extends JudgeResult {
-  custom?: TestResult & { input: string };
+  // a LeetCode problem: `expected` is LeetCode's own answer for the custom input, or `lcError` why it is missing
+  custom?: TestResult & { input: string; expected?: string; lcError?: string };
   inputs: Record<string, { input: string; expected: string }>; // samples only
+  notice?: string; // a LeetCode problem Run on this laptop cannot judge yet (trees, graphs, linked lists)
 }
+
+const nothingRun = (): JudgeResult => ({ verdict: 'AC', compiled: true, diagnostics: [], compileOutput: '', compileMs: 0, tests: [], passed: 0, total: 0, firstFail: null, maxTimeMs: 0 });
 
 export function runSamples(id: string, code: string, customInput?: string): Promise<RunOutput> {
   return enqueue(async () => {
     saveCode(id, code);
     const meta = loadMeta(id);
-    const res: RunOutput = { ...(await judge(id, code, 'samples')), inputs: {} };
-    for (const t of listTests(id).filter((x) => x.sample)) {
+    const lc = meta.checker === 'leetcode';
+    const why = lc ? unsupported(meta) : null;
+    if (why) return { ...nothingRun(), inputs: {}, notice: notBuilt(why) };
+    const program = lc ? lcProgram(meta, code) : code; // a LeetCode class Solution gets a generated main()
+    const samples = listTests(id).filter((x) => x.sample);
+    const res: RunOutput = { ...(await judgeTests(meta, program, samples)), inputs: {} };
+    if (lc) res.compileOutput = lcCompileText(res.compileOutput);
+    for (const t of samples) {
       res.inputs[t.name] = { input: fs.readFileSync(t.inFile, 'utf8'), expected: fs.readFileSync(t.outFile, 'utf8') };
     }
     if (res.compiled && customInput && customInput.trim()) {
-      const r = await runOneTest(compile(code).bin, customInput, null, meta, 'custom', false);
+      const r = await runOneTest(compile(program).bin, customInput, null, meta, 'custom', false);
       res.custom = { ...r, input: customInput };
+      if (lc) {
+        try {
+          const l = await lcRun(meta.source!, code, customInput);
+          if (l.expected) {
+            res.custom.expected = l.expected;
+            if (r.status === 'pass' && !lcMatch(l.expected, r.got ?? '', !!meta.source?.anyOrder)) res.custom.status = 'wa';
+          } else res.custom.lcError = `LeetCode gave no expected answer (${l.status}${l.error ? `: ${l.error.split('\n')[0]}` : ''}).`;
+        } catch (e: any) {
+          res.custom.lcError = e.message;
+        }
+      }
     }
     const state = loadState();
     if (state.currentProblem === id) {
@@ -79,15 +101,39 @@ export interface SubmissionDetail {
   compileOutput: string;
   tests: TestResult[];
   sanitizer?: string;
+  leetcode?: LcVerdict; // a LeetCode Submit: LeetCode's own verdict, failing test and runtime
 }
 
 export const detailPath = (problem: string, n: number) => P.data('submissions', problem, `${n}.json`);
 export const loadDetail = (problem: string, n: number) => readJson<SubmissionDetail | null>(detailPath(problem, n), null);
 
-export function submit(id: string, code: string): Promise<{ submission: Submission; result: JudgeResult }> {
+export const LC_TEST = 'LeetCode test'; // the one failing test LeetCode sends back; he sees it free (LeetCode shows it too)
+
+/** A LeetCode problem's Submit: compiled here first (a compile error stays here), then judged by LeetCode. */
+async function judgeLeetCode(meta: ReturnType<typeof loadMeta>, code: string): Promise<JudgeResult & { inputs?: RunOutput['inputs']; lc?: LcVerdict }> {
+  if (!unsupported(meta)) {
+    // what is sent: his code with his prints switched off (lcWrap); a class Solution needs a main() to compile here
+    const c = compile(lcProgram(meta, lcWrap(code)));
+    if (!c.ok) return { ...nothingRun(), verdict: 'CE', compiled: false, diagnostics: c.diagnostics, compileOutput: `${lcCompileText(c.stderr)}\nNot sent to LeetCode: it does not compile.` };
+  }
+  const v = await lcSubmit(meta.source!, code);
+  const status = ({ WA: 'wa', TLE: 'tle', RE: 're' } as const)[v.verdict as 'WA'];
+  const test: TestResult | null = status
+    ? { name: LC_TEST, sample: true, status, timeMs: parseInt(v.runtime ?? '') || 0, detail: v.detail, got: v.output ?? '', prints: v.stdout }
+    : null;
+  return {
+    ...nothingRun(), verdict: v.verdict, compiled: v.verdict !== 'CE', compileOutput: v.verdict === 'CE' ? v.error ?? v.status : '',
+    tests: test ? [test] : [], passed: v.passed, total: v.total, firstFail: test ? LC_TEST : null, maxTimeMs: parseInt(v.runtime ?? '') || 0,
+    ...(v.verdict === 'RE' && v.error ? { sanitizer: v.error } : {}),
+    inputs: test ? { [LC_TEST]: { input: v.input ?? '', expected: v.expected ?? '' } } : {}, lc: v,
+  };
+}
+
+export function submit(id: string, code: string): Promise<{ submission: Submission; result: JudgeResult & { inputs?: RunOutput['inputs']; lc?: LcVerdict } }> {
   return enqueue(async () => {
     saveCode(id, code);
-    const result = await judge(id, code, 'all');
+    const meta = loadMeta(id);
+    const result: Awaited<ReturnType<typeof judgeLeetCode>> = meta.checker === 'leetcode' ? await judgeLeetCode(meta, code) : await judge(id, code, 'all');
     const n = Math.max(0, ...loadSubmissions().map((s) => s.n)) + 1;
     const codeFile = P.data('submissions', id, `${n}.cpp`);
     writeFileAtomic(codeFile, code);
@@ -114,6 +160,7 @@ export function submit(id: string, code: string): Promise<{ submission: Submissi
       compileOutput: result.compileOutput,
       tests: result.tests.map((t) => (t.name === result.firstFail ? t : { name: t.name, sample: t.sample, status: t.status, timeMs: t.timeMs, detail: t.detail })),
       sanitizer: result.sanitizer,
+      ...(result.lc ? { leetcode: result.lc } : {}),
     };
     writeJson(detailPath(id, n), detail);
     appendJsonl(P.data('submissions.jsonl'), submission);

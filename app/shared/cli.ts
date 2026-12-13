@@ -3,8 +3,10 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { loadDetail, findSubmission, giveUp, isSolved, solutionViewed } from './actions';
+import { chatIndex, logAnswer, logQuestion, recall } from './chats';
 import { compile, runBinary } from './judge';
 import { checkLearnings } from './learnings-check';
+import { importLeetCode, lcCompileText, lcProgram, splitAnswer, unsupported } from './leetcode';
 import { BuildError, buildProblem, newProblem } from './problems';
 import { formatStats, loadStats } from './stats';
 import {
@@ -45,6 +47,17 @@ function subNumber(s: string): number {
 
 // ---- context / idle (hooks) ------------------------------------------------
 
+/** What Claude Code hands a hook on its standard input (JSON). A terminal, nothing, or anything unreadable gives {}. */
+function hookInput(): Record<string, unknown> {
+  try {
+    if (process.stdin.isTTY) return {};
+    const v = JSON.parse(fs.readFileSync(0, 'utf8'));
+    return v && typeof v === 'object' ? v : {};
+  } catch {
+    return {};
+  }
+}
+
 function contextLines(): string[] {
   const state = loadState();
   const coach = loadCoachState();
@@ -54,6 +67,12 @@ function contextLines(): string[] {
   } else {
     const meta = loadMeta(state.currentProblem);
     lines.push(`[gym] On screen: ${meta.id} "${meta.title}" (${meta.topics[0]}, level ${meta.level}). Statement: problems/${meta.id}/problem.md`);
+    const lcWhy = meta.checker === 'leetcode' ? unsupported(meta) : null;
+    if (meta.source) {
+      lines.push(`[gym] LeetCode ${meta.source.num}: his code is a LeetCode class Solution; Submit sends it to LeetCode. ` + (lcWhy
+        ? `Run on this laptop is not built for it (${lcWhy}): tell him trees, graphs and linked lists still have to be built in the app.`
+        : 'Run judges the examples on this laptop.'));
+    }
     lines.push(
       fs.existsSync(P.workspace(meta.id))
         ? `[gym] His current code: ${state.codePath} (read it before commenting on it)`
@@ -97,6 +116,29 @@ function contextLines(): string[] {
   return lines.slice(0, 10);
 }
 
+/** Compiles `code` and runs it on `input` under the judge's limits (a problem's own, when given); prints what it printed. */
+async function runAndPrint(code: string, input: string, noCompile: string, meta?: { timeLimitMs?: number; memoryLimitMb?: number }) {
+  const c = compile(code);
+  for (const d of c.diagnostics) console.error(d.text);
+  if (!c.ok) {
+    console.error(c.stderr);
+    throw new Error(noCompile);
+  }
+  const lim = loadConfig().limits;
+  const r = await runBinary(c.bin, input, { timeLimitMs: meta?.timeLimitMs || lim.timeLimitMs, memoryLimitMb: meta?.memoryLimitMb || lim.memoryLimitMb, outputLimitBytes: lim.outputLimitBytes });
+  process.stdout.write(r.stdout);
+  if (r.status !== 'ok') {
+    throw new Error(r.status === 'tle' ? 'time limit exceeded' : r.status === 'ole' ? 'output limit exceeded' : `crashed (${r.signal ?? `exit code ${r.exitCode}`})`);
+  }
+}
+
+/** shared/visual.ts, loaded only by the commands that need it (the hooks run this file on every message). It brings
+ *  OpenUI's parser, whose usage telemetry is off unless an environment variable asks for it: this makes it off for good. */
+const visual = () => {
+  process.env.OPENUI_TELEMETRY_DISABLED = '1';
+  return import('./visual.js');
+};
+
 // ---- commands --------------------------------------------------------------
 
 const commands: Record<string, (argv: string[]) => Promise<void> | void> = {
@@ -111,6 +153,13 @@ const commands: Record<string, (argv: string[]) => Promise<void> | void> = {
         /* never break a prompt */
       }
     }
+    try {
+      // his message, for the day's chat log (shared/chats.ts)
+      const { prompt } = hookInput();
+      if (typeof prompt === 'string') logQuestion(prompt, loadState().currentProblem ?? null);
+    } catch {
+      /* the log must never break a prompt either */
+    }
   },
 
   'coach-idle'() {
@@ -119,6 +168,18 @@ const commands: Record<string, (argv: string[]) => Promise<void> | void> = {
     } catch {
       /* a hook must not fail */
     }
+    try {
+      // The Stop hook carries the turn's last message; SessionStart runs this command too, with none.
+      const input = hookInput();
+      if (input.hook_event_name === 'Stop' && typeof input.last_assistant_message === 'string') logAnswer(input.last_assistant_message);
+    } catch {
+      /* nor may the log fail it */
+    }
+  },
+
+  recall(argv) {
+    const { pos } = parse(argv, []);
+    console.log(pos.length ? recall(pos) : chatIndex());
   },
 
   state() {
@@ -169,7 +230,13 @@ const commands: Record<string, (argv: string[]) => Promise<void> | void> = {
     console.log(`Code: ${s.code}`);
     const review = loadEvents().filter((e) => e.type === 'review' && e.submission === s.n).pop();
     if (review?.type === 'review') console.log(`Your review note (he sees it): ${review.note}`);
-    if (d) {
+    if (d?.leetcode) {
+      // judged by LeetCode: its failing test is shown to him in the app as well (no reveal), so it may be discussed
+      const l = d.leetcode;
+      console.log(`Judged by LeetCode (submission ${l.id}): ${l.status}${l.runtime ? `, runtime ${l.runtime}` : ''}${l.runtimePercentile !== undefined ? ` (beats ${l.runtimePercentile}%)` : ''}${l.memory ? `, memory ${l.memory}` : ''}`);
+      if (l.input !== undefined) console.log(`LeetCode's failing test (he sees it):\n  input: ${JSON.stringify(l.input)}\n  expected: ${JSON.stringify(l.expected ?? '')}\n  his output: ${JSON.stringify(l.output ?? '')}`);
+      if (l.error) console.log(`LeetCode's error text:\n${l.error.split('\n').slice(0, 15).map((x) => '  ' + x).join('\n')}`);
+    } else if (d) {
       for (const x of d.diagnostics) console.log(`  ${x.text}`);
       const failing = d.tests.filter((t) => t.status !== 'pass' && t.status !== 'skipped');
       if (failing.length) {
@@ -192,18 +259,65 @@ const commands: Record<string, (argv: string[]) => Promise<void> | void> = {
     if (pos.length !== 1 || !flags.input) usage('usage: gym run <problem> --input <file|->');
     const meta = loadMeta(pos[0]);
     const input = flags.input === '-' ? fs.readFileSync(0, 'utf8') : fs.readFileSync(path.resolve(flags.input), 'utf8');
-    const c = compile(readCode(meta.id));
-    for (const d of c.diagnostics) console.error(d.text);
+    if (meta.checker !== 'leetcode') return runAndPrint(readCode(meta.id), input, 'his code does not compile', meta);
+    // a LeetCode class Solution: the app's generated main() runs it; his prints and the answer are shown apart
+    const c = compile(lcProgram(meta, readCode(meta.id)));
     if (!c.ok) {
-      console.error(c.stderr);
+      console.error(lcCompileText(c.stderr));
       throw new Error('his code does not compile');
     }
     const lim = loadConfig().limits;
     const r = await runBinary(c.bin, input, { timeLimitMs: meta.timeLimitMs || lim.timeLimitMs, memoryLimitMb: meta.memoryLimitMb || lim.memoryLimitMb, outputLimitBytes: lim.outputLimitBytes });
-    process.stdout.write(r.stdout);
-    if (r.status !== 'ok') {
-      throw new Error(r.status === 'tle' ? 'time limit exceeded' : r.status === 'ole' ? 'output limit exceeded' : `crashed (${r.signal ?? `exit code ${r.exitCode}`})`);
+    const { answer, prints } = splitAnswer(r.stdout, r.stderr);
+    if (prints) console.log(`his prints:\n${prints.replace(/\n?$/, '\n')}`);
+    if (answer !== null) process.stdout.write(`answer: ${answer}`);
+    if (r.status !== 'ok' || answer === null) throw new Error(r.status === 'tle' ? 'time limit exceeded' : `crashed (${r.signal ?? `exit code ${r.exitCode}`})`);
+  },
+
+  // A drawing's numbers come from a run, not from the coach's head: one C++ file of the gym, compiled and run as the judge does.
+  async trace(argv) {
+    const { pos, flags } = parse(argv, ['input']);
+    if (pos.length !== 1) usage('usage: gym trace <file.cpp> [--input <file|->]');
+    const file = path.resolve(pos[0]);
+    if (!file.startsWith(GYM_DIR + path.sep) || !file.endsWith('.cpp')) usage('trace runs a .cpp file inside the gym, for example visuals/src/binary-search.cpp');
+    const input = !flags.input ? '' : flags.input === '-' ? fs.readFileSync(0, 'utf8') : fs.readFileSync(path.resolve(flags.input), 'utf8');
+    await runAndPrint(fs.readFileSync(file, 'utf8'), input, `${rel(file)} does not compile`);
+  },
+
+  async 'visual-help'() {
+    console.log((await visual()).visualHelp());
+  },
+
+  async 'check-visual'(argv) {
+    const { pos } = parse(argv, []);
+    const { checkVisualFile } = await visual();
+    // no file named: every drawing of the Visuals tab and of the Advice cards (how the coach finds one he says is broken)
+    const all = !pos.length;
+    const md = (dir: string) => (fs.existsSync(dir) ? fs.readdirSync(dir).filter((f) => f.endsWith('.md')).map((f) => path.join(dir, f)) : []);
+    let bad = 0, seen = 0;
+    for (const f of all ? [...md(P.visuals()), ...md(P.advice())] : pos.map((p) => path.resolve(p))) {
+      const r = checkVisualFile(fs.readFileSync(f, 'utf8'));
+      if (all && !r.blocks) continue;
+      seen++;
+      if (r.blocks && !r.problems.length) console.log(`${rel(f)}: OK, ${r.blocks} drawing${r.blocks === 1 ? '' : 's'}`);
+      else {
+        bad++;
+        console.error(r.blocks ? `${rel(f)}:\n- ${r.problems.join('\n- ')}` : `${rel(f)}: no \`\`\`visual block in this file`);
+      }
     }
+    if (all && !seen) console.log('no drawing in visuals/ or advice/');
+    if (bad) throw new Error('fix these, then run it again: a drawing with a mistake is not drawn (gym visual-help lists the components)');
+  },
+
+  // A LeetCode problem into the gym (no link): statement, examples, his C++ template. The same one again refreshes it in place.
+  async 'add-leetcode'(argv) {
+    const { pos, flags } = parse(argv, ['why', 'topic']);
+    if (pos.length !== 1) usage("usage: gym add-leetcode <slug|number|url> [--why '<reason>'] [--topic T]");
+    const r = await importLeetCode(pos[0], { why: flags.why, topic: flags.topic });
+    console.log(`${r.id}${r.refreshed ? ' (refreshed in place)' : ''}`);
+    console.log(r.unsupported
+      ? `Run on this laptop: not built for ${r.unsupported} (trees, graphs, linked lists); Submit works`
+      : 'Run on this laptop: ready');
   },
 
   'new-problem'(argv) {

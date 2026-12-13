@@ -1,0 +1,40 @@
+/* Contests page (classes carry ct-: every rule in the app is global) and the today bar the shell shows on every page. */
+.view-contests { display: flex; flex-direction: column; gap: 12px; height: 100%; min-height: 0; }
+.ct-tools, .ct-week { flex: none; }
+.ct-tools { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.ct-tools .space { flex: 1; }
+.ct-picks { display: contents; }
+.ct-sep { width: 1px; height: 16px; margin: 0 4px; background: var(--line); }
+.ct-week { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); margin: 0; padding: 0; list-style: none; flex: none; }
+.ct-day { display: grid; min-width: 0; border-left: 1px solid var(--line); }
+.ct-day-go { display: grid; align-content: start; gap: 4px; min-width: 0; min-height: 92px; padding: 10px 12px; border: 0; background: none; color: inherit; font: inherit; text-align: left; }
+button.ct-day-go { cursor: pointer; }
+button.ct-day-go:hover { background: var(--hover); }
+.ct-day:first-child { border-left: 0; }
+.ct-day-name { display: flex; align-items: baseline; gap: 6px; color: var(--text-3); font-size: var(--fs-label); }
+.ct-day-name b { color: var(--text-2); font-size: var(--fs-emph); font-weight: 600; }
+.ct-day.is-today .ct-day-name, .ct-day.is-today .ct-day-name b { color: var(--text); }
+.ct-day.is-today { box-shadow: inset 0 2px 0 var(--accent); }
+.ct-day-item { display: block; min-width: 0; color: var(--text-2); font-size: var(--fs-label); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ct-day-item i { margin-right: 6px; color: var(--text-3); font-style: normal; }
+.ct-list { flex: 0 1 auto; padding: 4px 16px 10px; min-height: 0; overflow: auto; }
+.ct-list h2 { margin: 14px 0 4px; color: var(--text-3); font-size: var(--fs-label); font-weight: 500; }
+.ct-list ul { margin: 0; padding: 0; list-style: none; }
+.ct-row { display: grid; grid-template-columns: 104px minmax(0, 1fr); align-items: center; gap: 12px; min-height: 44px; border-top: 1px solid var(--line); }
+.ct-when { display: grid; }
+.ct-when b { font-weight: var(--fw-medium); }
+.ct-when.is-soon small { color: var(--text); font-weight: 600; }
+.ct-when small { color: var(--text-2); font-size: var(--fs-label); white-space: nowrap; }
+.ct-main { display: grid; min-width: 0; }
+.ct-main a { color: var(--text); font-weight: var(--fw-medium); text-decoration: none; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ct-main a:hover { text-decoration: underline; }
+.ct-main small { color: var(--text-3); font-size: var(--fs-label); }
+.ct-main small b { color: var(--text-2); font-weight: var(--fw-medium); }
+.ct-bar { display: flex; align-items: center; gap: 8px; min-height: 32px; margin: 0 12px 8px 0; padding: 0 6px 0 12px; border: 1px solid var(--line); border-radius: var(--r-control); background: var(--raised); font-size: var(--fs-label); flex: none; }
+.ct-bar > .lucide { width: 14px; height: 14px; color: var(--text-3); }
+.ct-bar a { color: var(--text); font-weight: var(--fw-medium); text-decoration: none; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ct-bar a:hover { text-decoration: underline; }
+.ct-bar-meta { color: var(--text-2); white-space: nowrap; }
+.ct-bar-more { border: 0; padding: 0; background: none; color: var(--text-2); font: inherit; cursor: pointer; white-space: nowrap; }
+.ct-bar-more:hover { text-decoration: underline; }
+.ct-bar .space { flex: 1; }

@@ -8,9 +8,11 @@ argument-hint: "[submission number]"
 
 Submission: `$ARGUMENTS`. If empty, use the latest one (`gym state` shows its number).
 
-If he pasted code into the chat and asks about it (a problem from outside the app, or code that is not a submission), review THAT code in chat: the bug and its line first, then the reason, as a pointer he can act on. No `gym show`, no `gym log-review`. Record what you learn the way CLAUDE.md says under "Problems from outside the app", and stop: the steps below are for submissions.
+If he pasted code into the chat and asks about it (a problem from outside the app, or code that is not a submission), review THAT code in chat: the bug and its line first, then the reason, as a pointer he can act on. No `gym show`, no `gym log-review`. Record what you learn the way CLAUDE.md says under "Problems from outside the app", write or update his Advice card (CLAUDE.md, "Advice"), and stop: the steps below are for submissions.
 
 ## 1. Look
+
+A LeetCode problem's submission was judged by LeetCode: `gym show` prints its verdict, runtime and failing test (input, expected, his output), which he sees too. There are no `tests/` files to read for it. Review it like any other.
 
 1. `gym show <n>`: verdict, failing tests, the path of the code snapshot, his output on the first failing test, and any sanitizer report.
 2. Read the code snapshot at that path. Review that snapshot, not the editor file, which may have changed since.
@@ -29,11 +31,13 @@ A compile error: point at the line and say what the compiler means in plain word
 At most eight lines (this message may go past the 5-line limit in CLAUDE.md):
 1. What was good, in one line, only if something was.
 2. Up to three improvements, most important first, one line each.
-3. One other method worth knowing, in a sentence or two.
+3. Better ways, tricks and upgrades go into his Advice card (CLAUDE.md, "Advice"), not this message: add its one-line note here.
 
 He asks for exactly this after solving. Be honest: do not pad it with praise.
 
 ## 3. Record (every review)
+
+0. Write or update his Advice card for this problem (CLAUDE.md, "Advice"), accepted or not.
 
 1. `gym log-mistake <n> <tag> --kind bug|concept|style --note '<what happened, with the line>'` once for each mistake actually visible in the code. Tags come from `gym tags`. If none fits, add one with `gym add-tag mistake <tag> "<meaning>"`. Do not log a mistake you cannot point to in the code.
 2. `gym log-review <n> --note '<one or two lines>'`. He sees this note in the Submissions tab, so for a failed submission it must be a pointer, not the fix.

@@ -8,8 +8,9 @@
 .notes-loading { width: 100%; padding: 8px; }
 
 /* the graph is fitted to its pane (90% to 140%) and centred both ways; under 90% it scrolls; controls live in the footer, never over nodes */
-.graph { position: relative; display: flex; overflow: auto; background: var(--code-bg); scrollbar-width: thin; scrollbar-color: var(--line-strong) transparent; touch-action: none; }
-.graph-sizer { position: relative; flex: none; margin: auto; } /* centred both ways once fitted; auto margins drop to 0 when the graph is bigger than the pane, so it pans */
+.graph { position: relative; display: flex; overflow: clip; background: var(--code-bg); touch-action: none; } /* clip: nothing scrolls here, not even a focus() */
+.graph-sizer { position: absolute; left: 0; top: 0; } /* Graph.tsx places it: one offset and one zoom */
+/* top down, the tree hangs from the top of its pane: notes/ on top is the point of that layout */
 .graph.fade-r { mask-image: linear-gradient(to right, var(--text) calc(100% - 56px), transparent); }
 .graph.fade-l { mask-image: linear-gradient(to left, var(--text) calc(100% - 56px), transparent); }
 .graph.fade-l.fade-r { mask-image: linear-gradient(to right, transparent, var(--text) 56px calc(100% - 56px), transparent); }
@@ -42,6 +43,25 @@
 .node.is-dim { opacity: 0.38; }
 .node.is-empty, .node.is-ghost { border-style: dashed; background: none; color: var(--text-2); }
 .node.is-ghost.node-topic { color: var(--text-2); }
+/* a ghost "+" where the next branch of the node under the pointer would hang; its own box reaches the node, so the hover holds on the way to it */
+.node-kid-add { position: absolute; left: 100%; top: 50%; translate: 0 -50%; display: grid; place-items: center end; width: 27px; height: 28px; padding: 0; opacity: 0; transition: opacity var(--t-fast); }
+.node:hover > .node-kid-add, .node-kid-add:focus-visible { opacity: 1; }
+.node-kid-add > :is(.i, .lucide) { box-sizing: border-box; width: 20px; height: 20px; padding: 3px; border: 1px dashed var(--text-3); border-radius: 50%; background: var(--code-bg); color: var(--text-2); }
+.node-kid-add:hover > :is(.i, .lucide) { border-style: solid; border-color: var(--text); color: var(--text); }
+/* a node on its way to a new parent: it fades where it was, a copy follows the pointer, the node it would hang under lights up */
+.node.is-moved { opacity: 0.38; }
+.node.is-drop, .node-root.is-drop { border-style: solid; border-color: var(--accent); box-shadow: 0 0 0 2px var(--accent); color: var(--text); }
+/* while a node is held, only the place it would land wears the accent ring: the open node and its lit path go quiet */
+.graph.is-moving .node.is-selected:not(.is-drop) { border-color: var(--line-strong); box-shadow: none; }
+.graph.is-moving .link.is-lit { stroke: var(--line-strong); stroke-width: 1.25; }
+.drag-ghost { position: fixed; z-index: 5; pointer-events: none; opacity: 0.92; box-shadow: var(--shadow-float); }
+.drag-ghost > :is(.i, .lucide) { width: 14px; height: 14px; color: var(--text-3); flex: none; }
+/* no text selection in the map: a drag on empty space began one, and from the next drag on the browser dragged that
+   selection (a faint copy of the labels under the pointer) in place of the map ("why it's moving an image", 2026-12-11) */
+.graph { cursor: grab; user-select: none; }
+.graph button { cursor: pointer; }
+.graph.is-moving { cursor: grabbing; }
+.graph.is-moving .node-main { cursor: grabbing; }
 .knob { display: grid; place-items: center; width: 18px; height: 18px; padding: 0; border-radius: 50%; background: var(--line-strong); color: var(--text); font-style: normal; font-size: var(--fs-meta); flex: none; }
 .knob b { font-weight: 500; }
 .knob.is-open { background: none; box-shadow: inset 0 0 0 1px var(--line-strong); color: var(--text-3); }
@@ -108,12 +128,17 @@ h2.ol-row { font-size: var(--fs-object); margin-top: 6px; }
 .link-problem { display: grid; gap: 8px; }
 .link-problem .menu { max-height: 288px; overflow: auto; }
 .link-problem .menu-item > span:not(.menu-note) { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-/* the markdown source: line numbers beside one unwrapped text area (code never wraps; the box scrolls sideways) */
+/* the markdown source: line numbers beside one text area. Lines wrap unless he turns that off (then the box scrolls sideways) */
 .md-source { position: relative; display: flex; flex: 1; min-height: 0; margin: 0 14px 12px; border-radius: var(--r-control); background: var(--code-bg); border: 1px solid var(--accent); font: 400 var(--fs-code)/20px var(--mono); font-variant-ligatures: none; overflow: hidden; }
 .md-gutter { flex: none; width: 38px; padding: 8px 10px 8px 0; overflow: hidden; color: var(--text-3); text-align: right; user-select: none; }
 .md-gutter span { display: block; height: 20px; }
 .md-area { flex: 1; min-width: 0; padding: 8px 28px 8px 0; resize: none; border: 0; outline: 0; background: none; color: var(--text); font: inherit; line-height: 20px; white-space: pre; overflow: auto; tab-size: 4; font-variant-ligatures: none; scrollbar-width: thin; scrollbar-color: var(--line-strong) transparent; }
 .md-area::placeholder { color: var(--text-3); }
+/* word wrap (the toolbar's toggle, on by default): long lines fold at the pane's edge. .md-mirror is a hidden copy of the
+   text, one block per line, with the text area's width and wrapping: it gives each line number its line's height */
+.md-area.is-wrap { white-space: pre-wrap; overflow-wrap: break-word; overflow-x: hidden; }
+.md-mirror { position: absolute; top: 0; left: 0; height: 0; overflow: hidden; visibility: hidden; box-sizing: border-box; padding-right: 28px; white-space: pre-wrap; overflow-wrap: break-word; tab-size: 4; }
+.md-tools > .icon-btn[aria-pressed="true"] { background: var(--line-strong); color: var(--text); }
 .note-preview { border-top: 1px solid var(--line); padding-top: 10px; }
 
 /* footer strip: counts, zoom, depth, key hints */
@@ -124,17 +149,18 @@ h2.ol-row { font-size: var(--fs-object); margin-top: 6px; }
 .zoom-pct { min-width: 38px; text-align: center; }
 .depth { display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; }
 .depth > :is(.i, .lucide) { width: 14px; height: 14px; }
+.dir-lr { rotate: -90deg; } /* the same tree glyph, turned on its side */
 .keyhints { display: inline-flex; gap: 12px; white-space: nowrap; }
 .keyhints > span { display: inline-flex; align-items: center; gap: 5px; }
 .search-clear { margin-right: -2px; }
 
 /* narrow main: the note becomes a bottom sheet at about 38% of the height, so the fitted graph still shows every topic */
 @container view (max-width: 900px) {
-  .notes-split { grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(0, 1.6fr) 10px minmax(0, 1fr); }
-  .notes-split.is-editing { grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(0, 1fr) 10px minmax(0, 1.4fr); }
+  /* --stacked tells Notes.tsx the note is under the graph; --graph-fr / --note-fr are the shares its handle was dragged to */
+  .notes-split { --stacked: 1; grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(0, var(--graph-fr, 1.6fr)) 10px minmax(0, var(--note-fr, 1fr)); }
+  .notes-split.is-editing { grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(0, var(--graph-fr, 1fr)) 10px minmax(0, var(--note-fr, 1.4fr)); }
   .notes-split.is-solo { grid-template-rows: minmax(0, 1fr); }
-  .notes-split > .divider { width: auto; pointer-events: none; } /* shortcut: the sheet keeps its share; drag-resize only in the side-by-side layout */
-  .notes-split > .divider::after { top: 4px; left: calc(50% - 14px); height: 2px; width: 28px; }
+  .notes-split > .divider { width: auto; }
   .keyhints > span:nth-child(n + 4) { display: none; }
 }
 

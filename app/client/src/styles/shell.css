@@ -49,12 +49,39 @@ a.timer:hover { background: var(--raised); }
    Its divider stays at its left edge, so dragging it right brings the main view back. */
 .app.is-coach-full > .main { display: none; }
 .app.is-coach-full > .dock.is-open { grid-column: 2 / 4; width: auto; max-width: none; }
-.dock-head { display: flex; align-items: center; gap: 8px; height: var(--topbar-h); padding: 0 8px 0 14px; flex: none; min-width: 0; }
-.dock-head > .lucide { color: var(--text-2); }
-.dock-name { font-size: var(--fs-title); font-weight: 600; }
+/* the dock on the left of the main view (Alt+Shift+Left, or the switch in Settings): rail | dock | main */
+.app.is-dock-left { grid-template-columns: var(--rail-w) auto minmax(0, 1fr); }
+.app.is-dock-left > .main { grid-column: 3 / 4; padding-left: var(--gap); }
+.app.is-dock-left > .dock { grid-column: 2 / 3; border-right: 1px solid var(--line); }
+.app.is-dock-left > .dock > .divider { left: auto; right: -5px; }
+.app.is-dock-left > .toasts { grid-column: 3; }
+.app.is-dock-left .dock.is-collapsed .pop-wrap > .popover { right: auto; left: calc(100% + 8px); }
+.dock-head { display: flex; align-items: center; gap: 8px; height: var(--topbar-h); padding: 0 12px; flex: none; min-width: 0; } /* = the body's 12px: the tab chips line up with Hint and the terminal */
+/* the dock's tabs: the coach, then Claude tabs (Claude Code on the app), as in a browser */
+.dock-tabs { display: flex; align-items: center; gap: 2px; min-width: 0; overflow-x: auto; scrollbar-width: none; }
+.dock-tabs :focus-visible { outline-offset: -2px; } /* the strip clips what lies outside it */
+.dock-ctab { position: relative; display: inline-flex; align-items: center; flex: none; height: 30px; border-radius: var(--r-control); color: var(--text-2); }
+.dock-ctab > [data-action="tab-coach"]::after { content: ''; position: absolute; inset: 0; } /* the whole chip, state pill too, opens the coach */
+/* a narrow dock: "Idle" keeps only its dot (busy and unavailable keep their word); the strip scrolls, the open tab stays
+   in sight, and an edge fades only while there is more to scroll to that side */
+.dock-head { container-type: inline-size; }
+@container (max-width: 600px) { .dock-ctab .pill-idle .pill-word { display: none; } }
+@container (max-width: 490px) { .dock-ctab > [role="tab"] > .lucide { display: none; } } /* Coach, Advice and Visuals fit a dock at its narrowest as words: their icons go first */
+@property --fade-l { syntax: '<length>'; inherits: false; initial-value: 0px; }
+@property --fade-r { syntax: '<length>'; inherits: false; initial-value: 0px; }
+/* a mask reads only alpha: "black" is opacity here, not a colour */
+.dock-tabs { mask-image: linear-gradient(to right, transparent, black var(--fade-l), black calc(100% - var(--fade-r)), transparent); animation: dock-tabs-fade linear both; animation-timeline: scroll(self inline); }
+@keyframes dock-tabs-fade { 0% { --fade-l: 0px; --fade-r: 20px; } 5%, 95% { --fade-l: 20px; --fade-r: 20px; } 100% { --fade-l: 20px; --fade-r: 0px; } }
+.dock-ctab > [role="tab"] { display: inline-flex; align-items: center; gap: 8px; height: 100%; padding: 0 10px; border-radius: inherit; font-weight: 600; white-space: nowrap; }
+.dock-ctab > .pill { margin-right: 6px; }
+.dock-ctab.is-on { background: var(--raised); color: var(--text); box-shadow: inset 0 0 0 1px var(--line-strong); }
+.dock-ctab:not(.is-on):hover { background: var(--hover); color: var(--text); }
+.dock-ctab-x { display: grid; place-items: center; width: 24px; height: 24px; margin: 0 3px 0 -6px; border-radius: var(--r-control); color: var(--text-3); }
+.dock-ctab-x:hover { background: var(--hover); color: var(--text); }
+.dock-ctab-x .lucide { width: 13px; height: 13px; }
 .dock-head .pill { display: inline-flex; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .dock-head-actions { display: flex; gap: 2px; margin-left: auto; }
-.dock-actions { display: grid; grid-template-columns: 1fr 1fr 1.5fr; gap: 6px; padding: 0 12px 10px; flex: none; max-width: 804px; } /* in a very wide dock the three buttons keep a button's size */
+.dock-actions { display: grid; grid-template-columns: 1fr 1fr 1.5fr; gap: 6px; padding: 0 12px 10px; flex: none; }
 .dock-actions .btn { justify-content: center; }
 .dock-actions .pop-wrap, .dock-actions .pop-wrap > .btn { width: 100%; }
 .dock-foot { margin-top: auto; display: flex; align-items: center; gap: 8px; height: 40px; padding: 0 14px; color: var(--text-2); font-size: var(--fs-label); flex: none; }
@@ -65,13 +92,74 @@ a.timer:hover { background: var(--raised); }
 .dock-tab span { writing-mode: vertical-rl; }
 .dock-tab .lucide { width: 13px; height: 13px; }
 .dock-tab:hover { background: var(--hover); }
+/* the rail lists every tab; the one the dock opens on keeps the chip, the others are plain until hovered */
+.dock-tab:not(.is-on) { background: none; border-color: transparent; color: var(--text-2); }
+.dock-tab:not(.is-on):hover { background: var(--hover); color: var(--text); }
 .dock-rail-sep { width: 20px; height: 1px; background: var(--line); margin: 4px 0; }
 .dock.is-collapsed .pop-wrap > .popover { top: 0; right: calc(100% + 8px); left: auto; }
 
 /* the coach terminal: xterm.js mounts inside .term-host and owns its inside (.xterm) */
 .term-host { flex: 1; min-height: 0; margin: 0 12px; padding: 12px 6px 6px 14px; background: var(--term-bg); border: 1px solid var(--line); border-radius: var(--r-control); overflow: hidden; }
 .term-host .xterm { height: 100%; }
+/* every tab's terminal sits in one cell; the ones behind keep their size (xterm cannot measure a display:none box) */
+.term-stack { flex: 1; min-height: 0; display: grid; grid-template: minmax(0, 1fr) / minmax(0, 1fr); }
+.term-stack > .term-host { grid-area: 1 / 1; }
+.term-host.is-behind { visibility: hidden; }
 .term-host .xterm-viewport { scrollbar-width: thin; scrollbar-color: var(--line-strong) transparent; }
+
+/* the Advice tab (2026-12-08): read-only cards from the coach, a document on the terminal's dark ground */
+.advice-new { height: 18px; padding: 0 var(--s-1h); color: var(--text); } /* "New" is a word on the tab, never a coloured dot */
+.advice { grid-area: 1 / 1; min-height: 0; overflow-y: auto; margin: 0 var(--s-3); display: flex; flex-direction: column; gap: var(--s-2h); padding-bottom: var(--s-3); scrollbar-width: thin; scrollbar-color: var(--line-strong) transparent; }
+.advice[hidden] { display: none; }
+.advice:focus { outline: none; }
+.advice:focus-visible { outline: 1px solid var(--line-strong); outline-offset: -1px; border-radius: var(--r-control); } /* a quiet frame: the panel scrolls with the arrow keys */
+.advice > * { flex: none; }
+.advice-card { padding: var(--s-3h) var(--pad); background: var(--term-bg); border: 1px solid var(--line); border-radius: var(--r-control); }
+.advice-card.is-locked, .advice-card.is-ghost { border: 1px dashed var(--line-strong); } /* dashed: nothing to read here yet */
+.advice-card.is-ghost .advice-title { color: var(--text-3); }
+.dock-tab .advice-rail-new { color: var(--text); }
+.advice-card > summary { list-style: none; cursor: pointer; }
+.advice-card > summary::-webkit-details-marker { display: none; }
+.advice-head { display: flex; align-items: center; gap: var(--s-2); margin-bottom: var(--s-2h); min-width: 0; }
+details.advice-card:not([open]) > .advice-head { margin-bottom: 0; }
+.advice-title { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text); font-size: var(--fs-emph); font-weight: 600; }
+.advice-ref { min-width: 0; }
+.advice-ref p { margin: 0; }
+.advice-time { margin-left: auto; flex: none; color: var(--text-3); font-size: var(--fs-meta); }
+.advice-doc { color: var(--text); }
+.advice-doc h2 { margin: var(--s-3) 0 var(--s-1h); color: var(--text); font-size: var(--fs-body); font-weight: 600; }
+.advice-doc h2:first-child { margin-top: 0; }
+.advice-doc :not(pre) > code { white-space: nowrap; } /* code never wraps */
+.advice-parts { display: flex; flex-wrap: wrap; gap: var(--s-1); }
+.advice-locked { position: relative; display: flex; align-items: center; gap: var(--s-3); color: var(--text-2); font-size: var(--fs-label); }
+.advice-locked > div { display: grid; gap: var(--s-1h); }
+.advice-ring { width: 36px; height: 36px; flex: none; transform: rotate(-90deg); }
+.advice-ring circle { fill: none; stroke-width: 3; }
+.advice-ring-track { stroke: var(--line-strong); }
+.advice-ring-left { stroke: var(--tle); } /* amber means time; it steps with the clock, nothing glides */
+.advice-lock { position: absolute; left: 11px; width: 14px; height: 14px; color: var(--text-2); }
+
+/* the Visuals tab (2026-12-12): the coach's drawings, cards like the Advice tab's */
+.visuals { grid-area: 1 / 1; min-height: 0; overflow-y: auto; margin: 0 var(--s-3); display: flex; flex-direction: column; gap: var(--s-2h); padding-bottom: var(--s-3); scrollbar-width: thin; scrollbar-color: var(--line-strong) transparent; }
+.visuals[hidden] { display: none; }
+.visuals:focus { outline: none; }
+.visuals:focus-visible { outline: 1px solid var(--line-strong); outline-offset: -1px; border-radius: var(--r-control); }
+.visuals > * { flex: none; }
+.visuals-card { padding: var(--s-3h) var(--pad); background: var(--term-bg); border: 1px solid var(--line); border-radius: var(--r-control); }
+.visuals-card.is-ghost { border: 1px dashed var(--line-strong); } /* dashed: an example, nothing of his yet */
+.visuals-card.is-ghost .visuals-title { color: var(--text-3); }
+.visuals-card > summary { list-style: none; cursor: pointer; }
+.visuals-card > summary::-webkit-details-marker { display: none; }
+.visuals-head { display: flex; align-items: center; gap: var(--s-2); min-width: 0; }
+.visuals-title { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text); font-size: var(--fs-emph); font-weight: 600; }
+.visuals-time { margin-left: auto; flex: none; color: var(--text-3); font-size: var(--fs-meta); }
+.visuals-head > .chip { margin-left: auto; }
+.visuals-doc { margin-top: var(--s-2h); color: var(--text); }
+.visuals-doc > :last-child, .visuals-doc .vis:last-child { margin-bottom: 0; }
+/* a card with one drawing: the card is the drawing's frame and the card's head is its title (three titles stood above one picture) */
+.visuals-doc:not(:has(.md-visual ~ .md-visual)) .vis { margin: 0; padding: 0; border: 0; background: none; }
+.visuals-doc:not(:has(.md-visual ~ .md-visual)) .vis-title { display: none; }
+.visuals-doc:not(:has(.md-visual ~ .md-visual)) .vis-broken { margin: 0; padding: 0; border: 0; }
 
 /* the New problem popover (from the dock's button, Ctrl+N) */
 .newp { display: grid; gap: 12px; width: 364px; max-width: 100%; }
@@ -83,3 +171,38 @@ a.timer:hover { background: var(--raised); }
 .keys-list { display: grid; gap: 2px; margin: 0; }
 .keys-list > div { display: flex; align-items: center; justify-content: space-between; gap: 12px; height: 26px; color: var(--text-2); }
 .keys-list dd { display: flex; gap: 3px; margin: 0; }
+
+/* The launch splash (DESIGN.md 6). Its markup is static in index.html and shell/splash.ts runs it. Until .is-go it is the
+   bare ground, so a reload or reduced motion (which show none: splash.ts takes it out) never flash it; every time below
+   counts from .is-go. Transform and opacity only, so the compositor moves it while the app's script loads: an outline drawn
+   with stroke-dashoffset stood still whenever that script was busy ("the animation is very laggy", 2026-12-11).
+   A part (span) is a window that slides onto its place while its content (b) slides the other way, so the content stands
+   still and is uncovered: the plates from the top, the bar from the left. In b: the outline (u, on the ground's colour, so
+   a plate covers the bar behind it) and the fill (i). The outline is 1px larger all round and fades once the fill is in. */
+.splash { position: fixed; inset: 0; z-index: 100; display: grid; place-items: center; background: var(--ground); user-select: none; }
+.splash-art { display: flex; flex-direction: column; align-items: center; visibility: hidden; }
+.splash.is-go .splash-art { visibility: visible; }
+.splash-mark { position: relative; width: 132px; height: 132px; --u: 4.125px; /* 132 / 32: the rail mark's viewBox */ }
+.splash-mark span { position: absolute; left: calc(var(--x) * var(--u) - 1px); top: calc(var(--y) * var(--u) - 1px); width: calc(var(--w) * var(--u) + 2px); height: calc(var(--h) * var(--u) + 2px); overflow: hidden; --from: 0 -101%; translate: var(--from); }
+.splash-mark b { position: absolute; inset: 0; --from: 0 101%; translate: var(--from); }
+.splash-mark .mark-bar { --from: -101% 0; }
+.splash-mark .mark-bar b { --from: 101% 0; }
+.splash-mark .mark-bar, .splash-mark .mark-out { color: var(--accent); }
+.splash-mark .mark-in { color: var(--heat-3); }
+.splash-mark u { position: absolute; inset: 0; border: 2px solid; border-radius: calc(1.5 * var(--u) + 1px); background: var(--ground); }
+.splash-mark i { position: absolute; inset: 1px; border-radius: calc(1.5 * var(--u)); background: currentColor; opacity: 0; }
+.splash-word { margin-top: -4px; font-size: var(--fs-figure); font-weight: 600; letter-spacing: -0.02em; }
+.splash-word span { display: inline-block; white-space: pre; opacity: 0; }
+.splash-line { width: 132px; height: 2px; margin-top: 20px; overflow: hidden; border-radius: var(--r-bar); background: var(--line); opacity: 0; }
+.splash-line i { display: block; height: 100%; background: var(--accent); transform: scaleX(var(--splash-p, 0)); transform-origin: left; transition: transform 260ms var(--ease); }
+.splash.is-go .splash-mark :is(span, b) { animation: splash-draw 620ms var(--ease) calc(120ms + var(--i) * 120ms) forwards; }
+.splash.is-go .splash-mark i { animation: splash-in 320ms var(--ease) calc(1050ms + var(--i) * 50ms) forwards; }
+.splash.is-go .splash-mark u { animation: splash-out 200ms var(--ease) calc(1350ms + var(--i) * 50ms) forwards; }
+.splash.is-go .splash-word span { animation: splash-rise 300ms var(--ease) calc(1150ms + var(--i) * 40ms) forwards; }
+.splash.is-go .splash-line { animation: splash-in 200ms var(--ease) 250ms forwards; }
+.splash.is-leaving { opacity: 0; pointer-events: none; transition: opacity 450ms var(--ease) 80ms; }
+.splash.is-leaving .splash-art { opacity: 0; transition: opacity 200ms var(--ease); }
+@keyframes splash-draw { to { translate: 0 0; } }
+@keyframes splash-out { to { opacity: 0; } }
+@keyframes splash-rise { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: none; } }
+@keyframes splash-in { to { opacity: 1; } }

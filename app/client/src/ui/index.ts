@@ -2,7 +2,7 @@
 // Styled fields: className="field" (ui.css); search box: className="search". Multi-line tooltips: \n in data-tip.
 export { Button, IconButton, Keys } from './Button';
 export type { ButtonVariant } from './Button';
-export { Chip, Level, Meter, Score, Status, ToggleChip, Verdict } from './Chip';
+export { Chip, LcMark, Level, Meter, PlatformIcon, Score, Status, ToggleChip, Verdict } from './Chip';
 export { confirmDialog, DialogHost, openDialog, promptDialog } from './dialog';
 export type { ConfirmOptions, CustomOptions, PromptOptions } from './dialog';
 export { BlockError, EmptyState, Skeleton } from './EmptyState';

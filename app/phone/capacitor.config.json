@@ -1,0 +1,10 @@
+{
+  "appId": "com.dsagym.phone",
+  "appName": "DSA Gym",
+  "webDir": "dist",
+  "backgroundColor": "#0d0d0e",
+  "android": {
+    "backgroundColor": "#0d0d0e",
+    "adjustMarginsForEdgeToEdge": "force"
+  }
+}

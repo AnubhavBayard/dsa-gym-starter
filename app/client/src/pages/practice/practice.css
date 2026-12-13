@@ -44,6 +44,7 @@
 .io-3 { grid-template-columns: 1fr 1fr 1fr; }
 .io-1 { grid-template-columns: minmax(0, 1fr); }
 .io-extra { grid-column: 1 / -1; }
+.io pre.io-wrap { white-space: pre-wrap; } /* a sentence (a LeetCode message), not program output */
 .diff { padding: 4px 0 8px; font: 400 var(--fs-code)/20px var(--mono); }
 .diff-line { display: grid; grid-template-columns: 26px minmax(0, 1fr) 20px; align-items: center; padding: 0 6px 0 0; white-space: pre; }
 .diff-line > span:nth-child(2) { overflow: hidden; text-overflow: ellipsis; }
@@ -152,6 +153,11 @@
 .tmark-tle { background: var(--tle-bg); color: var(--tle); }
 .tmark-re { background: var(--re-bg); color: var(--re); }
 .tmark-skipped { background: var(--raised); color: var(--text-3); }
+/* Next names its problem where the bar has room; narrower, the name is in its tooltip, and the keycaps go earlier to make room for the button */
+.pr-next-label { display: inline-flex; align-items: baseline; }
+.pr-next-title { display: none; }
+@container work (min-width: 800px) { .pr-next-title { display: block; max-width: 24ch; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 400; } }
+@container work (max-width: 640px) { .editor-bar:has([data-action="next"]) .kbd { display: none; } }
 @container work (max-width: 540px) { .editor-bar .kbd { display: none; } .console-tools { flex-wrap: wrap; gap: 4px; } .tchips { display: contents; } }
 
 /* Save to notes (top bar popover) */

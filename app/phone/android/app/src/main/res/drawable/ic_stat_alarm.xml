@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- generated from the gym's rail mark (client/src/App.tsx MARK) -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android" android:width="24dp" android:height="24dp"
+    android:viewportWidth="32" android:viewportHeight="32">
+    <group android:scaleX="1.0" android:scaleY="1.0" android:translateX="0.0" android:translateY="0.0">
+        <path android:fillColor="#FFFFFFFF" android:pathData="M5.5,14.5h21a1.5,1.5 0 0 1 1.5,1.5v0a1.5,1.5 0 0 1 -1.5,1.5h-21a1.5,1.5 0 0 1 -1.5,-1.5v-0a1.5,1.5 0 0 1 1.5,-1.5z" />
+        <path android:fillColor="#FFFFFFFF" android:pathData="M6.5,10h1a1.5,1.5 0 0 1 1.5,1.5v9a1.5,1.5 0 0 1 -1.5,1.5h-1a1.5,1.5 0 0 1 -1.5,-1.5v-9a1.5,1.5 0 0 1 1.5,-1.5z" />
+        <path android:fillColor="#FFFFFFFF" android:pathData="M24.5,10h1a1.5,1.5 0 0 1 1.5,1.5v9a1.5,1.5 0 0 1 -1.5,1.5h-1a1.5,1.5 0 0 1 -1.5,-1.5v-9a1.5,1.5 0 0 1 1.5,-1.5z" />
+        <path android:fillColor="#FFFFFFFF" android:pathData="M12,6h1.5a1.5,1.5 0 0 1 1.5,1.5v17a1.5,1.5 0 0 1 -1.5,1.5h-1.5a1.5,1.5 0 0 1 -1.5,-1.5v-17a1.5,1.5 0 0 1 1.5,-1.5z" />
+        <path android:fillColor="#FFFFFFFF" android:pathData="M18.5,6h1.5a1.5,1.5 0 0 1 1.5,1.5v17a1.5,1.5 0 0 1 -1.5,1.5h-1.5a1.5,1.5 0 0 1 -1.5,-1.5v-17a1.5,1.5 0 0 1 1.5,-1.5z" />
+    </group>
+</vector>

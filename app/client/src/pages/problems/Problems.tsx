@@ -5,7 +5,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { api } from '../../api';
 import type { Boot, ProblemRow } from '../../App';
 import { ViewHeader } from '../../shell/ViewHeader';
-import { Button, Chip, clock, dayTime, EmptyState, Icons, Keys, Level, Menu, Score, Status, ToggleChip, topicName, Verdict } from '../../ui';
+import { Button, Chip, clock, dayTime, EmptyState, Icons, Keys, LcMark, Level, Menu, PlatformIcon, Score, Status, ToggleChip, topicName, Verdict } from '../../ui';
 import './problems.css';
 
 const STATUSES = ['new', 'attempted', 'solved', 'studied'] as const;
@@ -61,6 +61,7 @@ function Resume({ boot, current, onOpen }: { boot: Boot; current: string | null;
             <span className="eyebrow">{cur.status === 'attempted' ? <Icons.History aria-hidden="true" /> : <Icons.Sprout aria-hidden="true" />}{cur.status === 'attempted' ? 'Pick up where you stopped' : 'Start with'}</span>
             <h2 className="resume-title" data-tip={cur.title}>{cur.title}</h2>
             <div className="resume-meta">
+              {cur.source && <LcMark num={cur.source.num} difficulty={cur.source.difficulty} />}
               <span className="chip">{topicName(cur.topic)}</span>
               <span className="chip"><Level n={cur.level} show="word" /></span>
               {cur.verdict && <Verdict v={cur.verdict} />}
@@ -79,7 +80,7 @@ function Resume({ boot, current, onOpen }: { boot: Boot; current: string | null;
               <div className="also"><span>{cur.status === 'attempted' ? 'Also unsolved' : 'Next up'}</span>
                 {also.map((p) => (
                   <button key={p.id} type="button" className="chip chip-problem" data-tip={`${STATUS_WORD[p.status]} · level ${p.level}`} onClick={() => onOpen(p.id)}>
-                    {p.title}
+                    {p.source && <LcMark num={p.source.num} />}{p.title}
                   </button>
                 ))}
               </div>
@@ -104,6 +105,7 @@ function Resume({ boot, current, onOpen }: { boot: Boot; current: string | null;
 export function Problems({ boot, current, onOpen }: { boot: Boot; current: string | null; onOpen(id: string): void }) {
   const [status, setStatus] = useState('');
   const [topic, setTopic] = useState('');
+  const [src, setSrc] = useState<'' | 'gym' | 'leetcode'>(''); // preview: where a problem comes from
   const [query, setQuery] = useState('');
   const [sort, setSort] = useState<Sort>({ key: 'last', dir: -1 });
   const root = useRef<HTMLDivElement>(null);
@@ -124,15 +126,16 @@ export function Problems({ boot, current, onOpen }: { boot: Boot; current: strin
 
   const topics = useMemo(() => boot.taxonomy.topicGroups.flatMap((g) => g.topics).filter((t) => ps.some((p) => p.topics.includes(t))), [boot, ps]);
   const q = query.trim().toLowerCase();
-  const inScope = ps.filter((p) => (!topic || p.topics.includes(topic)) && (!q || p.title.toLowerCase().includes(q))); // the status chips count within topic and search
+  const fromSrc = (p: ProblemRow, s: string) => !s || (s === 'leetcode') === !!p.source;
+  const inScope = ps.filter((p) => fromSrc(p, src) && (!topic || p.topics.includes(topic)) && (!q || p.title.toLowerCase().includes(q))); // the status chips count within topic and search
   const rows = useMemo(() => inScope.filter((p) => !status || p.status === status).sort((a, b) => {
     const x = value(a, sort.key), y = value(b, sort.key);
     if (x === null || y === null) return Number(x === null) - Number(y === null) || a.title.localeCompare(b.title); // blanks last in both directions
     return (x < y ? -1 : x > y ? 1 : 0) * sort.dir || a.title.localeCompare(b.title);
   }), [inScope, status, sort]); // eslint-disable-line react-hooks/exhaustive-deps -- inScope is derived from the deps below
   const count = (s: string) => inScope.filter((p) => !s || p.status === s).length;
-  const filtered = !!(status || topic || q);
-  const clear = () => { setStatus(''); setTopic(''); setQuery(''); };
+  const filtered = !!(status || topic || q || src);
+  const clear = () => { setStatus(''); setTopic(''); setQuery(''); setSrc(''); };
   const sortBy = (key: SortKey) => setSort((s) => (s.key === key ? { key, dir: (-s.dir) as 1 | -1 } : { key, dir: key === 'title' || key === 'topic' || key === 'status' ? 1 : -1 }));
 
   return (
@@ -164,6 +167,10 @@ export function Problems({ boot, current, onOpen }: { boot: Boot; current: strin
                 </ToggleChip>
               ))}
             </div>
+            <div className="statuschips" role="group" aria-label="Filter by where it comes from">
+              <ToggleChip className="fchip" pressed={src === 'gym'} disabled={!ps.some((p) => !p.source) && src !== 'gym'} onChange={() => setSrc(src === 'gym' ? '' : 'gym')}>Gym<span className="num">{ps.filter((p) => !p.source).length}</span></ToggleChip>
+              <ToggleChip className="fchip" pressed={src === 'leetcode'} disabled={!ps.some((p) => !!p.source) && src !== 'leetcode'} onChange={() => setSrc(src === 'leetcode' ? '' : 'leetcode')}><PlatformIcon id="leetcode" />LeetCode<span className="num">{ps.filter((p) => !!p.source).length}</span></ToggleChip>
+            </div>
             <span className="space" />
             {filtered && <span className="panel-sub num" role="status">{rows.length} of {ps.length}</span>}
             <Menu label={topic ? topicName(topic) : 'All topics'} size="sm" align="end" items={[
@@ -194,7 +201,7 @@ export function Problems({ boot, current, onOpen }: { boot: Boot; current: strin
                   {rows.map((p) => (
                     <tr key={p.id} className={`clickable${p.id === current ? ' is-current' : ''}`} data-problem={p.id} onClick={() => onOpen(p.id)}>
                       <td data-col="status"><Status status={p.status} /></td>
-                      <td data-col="title" className="t-title t-problem"><button type="button" className="row-open" aria-current={p.id === current ? 'true' : undefined}>{p.title}</button></td>
+                      <td data-col="title" className="t-title t-problem">{p.source && <LcMark num={p.source.num} />}<button type="button" className="row-open" aria-current={p.id === current ? 'true' : undefined}>{p.title}</button></td>
                       <td data-col="topic">{topicName(p.topic)}</td>
                       <td data-col="level"><Level n={p.level} /></td>
                       <td data-col="score" className="t-num"><Score value={p.score} /></td>

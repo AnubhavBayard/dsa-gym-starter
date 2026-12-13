@@ -1,0 +1,133 @@
+/* Drawings (2026-12-12): what the coach draws for him. Loaded with the drawing code, on the first page that has one.
+   One vocabulary everywhere: a value is a mono box; chalk = the one being looked at; green and red are the reserved
+   status colours and always come with a tick or a cross; dimmed = out of play; dashed = nothing is there.
+   Nothing moves by itself: he steps, and only colours change. */
+/* The faded right edge of a row that scrolls (an array, the code) shows only while something is hidden there: the fade's
+   width is driven by the row's own scroll position, and a row with nothing to scroll has no scroll timeline, so no fade. */
+@property --vis-fade { syntax: '<length>'; inherits: false; initial-value: 0px; }
+@keyframes vis-fade { from, 96% { --vis-fade: 28px; } to { --vis-fade: 0px; } }
+.vis { --vis-cell: 34px; --vis-sq: 26px; --vis-bit: 24px; container-type: inline-size; display: grid; gap: var(--s-3); min-width: 0; margin: var(--s-2h) 0; padding: var(--s-3) var(--s-3h) var(--s-3h); border: 1px solid var(--line); border-radius: var(--r-control); background: var(--code-bg); color: var(--text); line-height: 1.4; }
+.vis-title { font-size: var(--fs-emph); font-weight: 600; }
+.vis-label { color: var(--text-2); font: var(--fs-label) var(--mono); } /* a part's name is often code: dp, seen, abs(i - c) == c */
+.vis-part { display: grid; gap: var(--s-1); min-width: 0; justify-items: start; }
+/* a long array scrolls sideways under a faded right edge, like code: it never wraps */
+.vis-scroll { max-width: 100%; overflow-x: auto; padding: var(--s-0) 28px var(--s-1) var(--s-0); -webkit-mask-image: linear-gradient(to left, transparent 0, black var(--vis-fade)); mask-image: linear-gradient(to left, transparent 0, black var(--vis-fade)); animation: vis-fade linear both; animation-timeline: scroll(self inline); scrollbar-width: thin; scrollbar-color: var(--line-strong) transparent; }
+
+.vis-cell { position: relative; display: grid; place-items: center; min-width: var(--vis-cell); height: var(--vis-cell); padding: 0 var(--s-1h); border: 1px solid var(--line-strong); border-radius: var(--r-cell); background: var(--raised); color: var(--text); font: 500 var(--fs-body) var(--mono); font-variant-numeric: tabular-nums; white-space: pre; transition: background-color var(--t-fast), border-color var(--t-fast), color var(--t-fast); }
+.vis-cell.is-zero { color: var(--text-3); }
+.vis-cell.is-off { border-color: var(--line); background: none; color: var(--text-3); }
+.vis-cell.is-now { border-color: var(--accent); background: var(--hover); box-shadow: 0 0 0 1px var(--accent); color: var(--text); }
+.vis-cell.is-ref { border: 1px dashed var(--accent); } /* read by this step: chalk like the current cell, but a broken line */
+.vis-cell.is-good { border-color: var(--ac); background: var(--ac-bg); color: var(--text); }
+.vis-cell.is-bad { border-color: var(--wa); background: var(--wa-bg); color: var(--text); }
+.vis-cell.is-ghost { border: 1px dashed var(--line-strong); background: none; }
+.vis-cell-mark { position: absolute; top: 1px; right: 1px; width: 9px; height: 9px; stroke-width: 3; }
+.vis-cell.is-good .vis-cell-mark { color: var(--ac); }
+.vis-cell.is-bad .vis-cell-mark { color: var(--wa); }
+.vis-idx { justify-self: center; color: var(--text-3); font: var(--fs-meta) var(--mono); font-variant-numeric: tabular-nums; text-align: center; }
+
+.vis-arr { display: grid; gap: var(--s-0h) var(--s-0); width: max-content; }
+.vis-ptrs { display: grid; justify-items: center; align-content: start; gap: 1px; min-width: 0; }
+.vis-ptrs:has(b)::before { content: ''; border: 4px solid transparent; border-top: 0; border-bottom-color: var(--accent); }
+.vis-ptrs b { color: var(--accent); font: 600 var(--fs-meta) var(--mono); white-space: nowrap; }
+.vis-ptrs i { color: var(--text-3); font: var(--fs-meta) var(--mono); font-style: normal; white-space: nowrap; } /* where a pointer stood one step ago */
+.vis-ptrs:not(:has(b)) { padding-top: 5px; } /* a place with only a trail keeps its name level with the others */
+
+/* Bits: every row of a stack shares three columns (name, bits, value), so the bits line up whatever the names are */
+.vis-bitstack { display: grid; grid-template-columns: repeat(3, max-content); gap: var(--s-1) var(--s-2h); width: max-content; }
+.vis-bits { display: grid; grid-template-columns: subgrid; grid-column: 1 / -1; align-items: start; }
+.vis-bits-rows { display: grid; gap: var(--s-0h); }
+.vis-bits-name, .vis-bits-value { display: flex; align-items: center; height: var(--vis-bit); font: var(--fs-label) var(--mono); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.vis-bits-name { color: var(--text); font-weight: 600; }
+.vis-bits-value { color: var(--text-2); }
+.vis-bits:not(:last-child) .vis-idx-row { display: none; } /* only the last row names the bit positions */
+.vis-row { display: flex; gap: var(--s-0); }
+.vis-row > * { flex: none; width: var(--vis-bit); min-width: 0; padding: 0; }
+.vis-row > .vis-cell { height: var(--vis-bit); }
+.vis-row .vis-cell-mark { top: 0; right: 0; stroke-width: 4; } /* a bit's box is small: the tick keeps to its corner, in a thicker line */
+.vis-row > :nth-last-child(4n + 1):not(:last-child) { margin-right: var(--s-1h); } /* a gap every four bits */
+
+.vis-grid { display: grid; gap: var(--s-0); align-items: center; width: max-content; }
+.vis-grid .vis-cell { min-width: var(--vis-sq); height: var(--vis-sq); padding: 0 var(--s-1); }
+.vis-grid .vis-idx { padding: 0 var(--s-1); }
+
+.vis-vars { display: flex; flex-wrap: wrap; gap: var(--s-1h); }
+.vis-var { display: inline-flex; align-items: center; gap: var(--s-1h); height: 26px; padding: 0 var(--s-2); border: 1px solid var(--line); border-radius: var(--r-chip); background: var(--raised); font: var(--fs-label) var(--mono); font-variant-numeric: tabular-nums; white-space: nowrap; transition: border-color var(--t-fast); }
+.vis-var > span { color: var(--text-2); }
+.vis-var > b { color: var(--text); font-weight: 600; }
+.vis-var > .vis-was, .vis-var > i { color: var(--text-3); font-style: normal; }
+.vis-var.is-now { border-color: var(--accent); }
+
+.vis-steps { display: grid; gap: var(--s-2); min-width: 0; border-radius: var(--r-control); }
+.vis-steps:focus-visible { outline: none; } /* no frame inside the frame: the keycaps light up while the arrow keys step this walk-through */
+.vis-steps-keys { display: inline-flex; gap: var(--s-0); }
+.vis-steps-keys .kbd { margin: 0; color: var(--text-3); transition: color var(--t-fast), background-color var(--t-fast); }
+.vis-steps:focus-within .vis-steps-keys .kbd { color: var(--on-accent); background: var(--accent); }
+.vis-steps-bar { display: flex; align-items: center; gap: var(--s-1h); }
+.vis-steps-count { margin-left: var(--s-1); color: var(--text); font-size: var(--fs-label); font-weight: 600; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.vis-steps-count i { color: var(--text-3); font-style: normal; font-weight: 400; }
+.vis-steps-track { display: flex; flex: 1; gap: 2px; min-width: 0; max-width: 220px; margin-left: var(--s-1); }
+.vis-steps-track button { position: relative; flex: 1; min-width: 2px; height: 18px; padding: 0; border: 0; background: none; cursor: pointer; }
+.vis-steps-track button::after { content: ''; position: absolute; inset: 7px 0; border-radius: var(--r-bar); background: var(--line-strong); }
+.vis-steps-track button.is-done::after { background: var(--text-3); }
+.vis-steps-track button.is-on::after { background: var(--accent); }
+.vis-steps-track button:hover:not(.is-on)::after { background: var(--text-2); }
+/* every step's caption, and every step's picture, in one cell: the tallest one sets the height and only the current one shows */
+.vis-stack { display: grid; min-width: 0; }
+.vis-stack > * { grid-area: 1 / 1; min-width: 0; }
+.vis-caption { font-size: var(--fs-emph); }
+.vis-caption:not(.is-on), .vis-frame:not(.is-on) { visibility: hidden; }
+.vis-steps-body { display: flex; flex-wrap: wrap; align-items: flex-start; gap: var(--s-3); min-width: 0; }
+.vis-stage { flex: 1 1 250px; }
+.vis-frame { display: grid; align-content: start; gap: var(--s-2h); }
+.vis-steps-ask[hidden] { display: none; }
+.vis-code { flex: 1 1 250px; min-width: 0; border: 1px solid var(--line); border-radius: var(--r-control); background: var(--ground); font: var(--fs-code) / 20px var(--mono); }
+.vis-code-lines { overflow-x: auto; padding: var(--s-1h) 0; -webkit-mask-image: linear-gradient(to left, transparent 0, black var(--vis-fade)); mask-image: linear-gradient(to left, transparent 0, black var(--vis-fade)); animation: vis-fade linear both; animation-timeline: scroll(self inline); scrollbar-width: thin; scrollbar-color: var(--line-strong) transparent; }
+.vis-code-line { display: flex; min-width: max-content; padding-right: 28px; white-space: pre; }
+.vis-code-line > i { flex: none; width: 30px; padding-right: var(--s-2h); color: var(--text-3); font-style: normal; text-align: right; user-select: none; }
+.vis-code-line.is-on { background: var(--hover); box-shadow: inset 2px 0 0 var(--accent); }
+.vis-code-line.is-on > i { color: var(--text); }
+/* room for both: the code stands left at its own width, the picture right beside the lit line (stacked, the picture comes first) */
+@container (min-width: 640px) {
+  .vis-steps-body { flex-wrap: nowrap; }
+  .vis-code { order: -1; flex: 0 1 auto; max-width: min(560px, 55%); }
+  .vis-stage { flex: 1 1 0; }
+}
+
+.vis-quiz, .vis-compare { justify-items: stretch; width: 100%; max-width: 560px; } /* in a wide dock an answer stays next to its verdict, a bar next to its number */
+.vis-quiz { gap: var(--s-2); }
+.vis-quiz-q { font-size: var(--fs-emph); font-weight: 500; }
+.vis-quiz-options { display: grid; gap: var(--s-1); }
+.vis-quiz-option { display: flex; align-items: center; gap: var(--s-2); min-height: var(--control-h); padding: var(--s-1) var(--s-2h); border: 1px solid var(--line-strong); border-radius: var(--r-control); background: var(--raised); color: var(--text); font: inherit; font-size: var(--fs-body); text-align: left; cursor: pointer; transition: background-color var(--t-fast), border-color var(--t-fast); }
+.vis-quiz-option:not(:disabled, .is-good, .is-bad):hover { background: var(--hover); } /* an answered option keeps its verdict's colour under the pointer */
+.vis-quiz-option:disabled { border-color: var(--line); background: none; color: var(--text-3); cursor: default; }
+.vis-quiz-key { flex: none; width: 14px; color: var(--text-3); font: 600 var(--fs-meta) var(--mono); } /* a letter, not a keycap: no key answers */
+.vis-quiz-word { display: inline-flex; align-items: center; gap: var(--s-1); margin-left: auto; padding-left: var(--s-2); font-size: var(--fs-label); font-weight: 500; white-space: nowrap; }
+.vis-quiz-word :is(.i, .lucide) { width: 13px; height: 13px; }
+.vis-quiz-option.is-good, .vis-quiz-option.is-good:disabled { border-color: var(--ac); background: var(--ac-bg); color: var(--text); cursor: default; }
+.vis-quiz-option.is-good .vis-quiz-word { color: var(--ac); }
+.vis-quiz-option.is-bad { border-color: var(--wa); background: var(--wa-bg); cursor: default; }
+.vis-quiz-option.is-bad .vis-quiz-word { color: var(--wa); }
+.vis-quiz-why { color: var(--text-2); font-size: var(--fs-body); }
+.vis-ask { justify-self: start; height: auto; min-height: 26px; padding-block: var(--s-1); text-align: left; white-space: normal; }
+
+.vis-compare-rows { display: grid; grid-template-columns: fit-content(45%) minmax(48px, 1fr) max-content; align-items: center; gap: var(--s-1h) var(--s-2h); }
+.vis-compare-label { color: var(--text-2); font-size: var(--fs-label); }
+.vis-compare-bar { height: 12px; }
+.vis-compare-bar i { display: block; height: 100%; min-width: 2px; border-radius: var(--r-cell); background: var(--text-2); }
+.vis-compare-value { justify-self: end; font: 600 var(--fs-label) var(--mono); font-variant-numeric: tabular-nums; text-align: right; white-space: nowrap; }
+.vis-compare-value small { color: var(--text-3); font-size: inherit; font-weight: 400; }
+.vis-note { color: var(--text-3); font-size: var(--fs-meta); }
+
+.vis-broken { display: grid; gap: var(--s-1h); margin: var(--s-2h) 0; padding: var(--s-2h) var(--s-3); border: 1px dashed var(--line-strong); border-radius: var(--r-control); } /* dashed: no drawing here yet */
+.vis-broken-head { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s-2); color: var(--text); }
+.vis-broken-head > :is(.i, .lucide) { flex: none; color: var(--wa); }
+.vis-broken > .btn { justify-self: start; }
+.vis-broken-why > summary { display: inline-flex; align-items: center; gap: var(--s-1); list-style: none; cursor: pointer; color: var(--text-3); font-size: var(--fs-label); }
+.vis-broken-why > summary::-webkit-details-marker { display: none; }
+.vis-broken-reason { margin-top: var(--s-1h); color: var(--text-2); font-size: var(--fs-label); }
+.vis-broken-source { margin-top: var(--s-1h); overflow-x: auto; padding: var(--s-2) var(--s-2h); border-radius: var(--r-control); background: var(--code-bg); color: var(--text-2); font: var(--fs-code) / 20px var(--mono); white-space: pre; scrollbar-width: thin; scrollbar-color: var(--line-strong) transparent; }
+
+.vis-key { display: flex; flex-wrap: wrap; gap: var(--s-1) var(--s-3); padding-top: var(--s-2h); border-top: 1px solid var(--line); color: var(--text-3); font-size: var(--fs-meta); }
+.vis-key > span { display: inline-flex; align-items: center; gap: var(--s-1h); }
+.vis-key .vis-cell { width: 14px; min-width: 14px; height: 14px; padding: 0; }

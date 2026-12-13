@@ -22,6 +22,10 @@ Level: a new topic starts at 1. Move up one level after two clean solves (score 
 
 Topics must come from `gym tags`.
 
+### A LeetCode problem instead
+
+If a free LeetCode problem fits the topic and level and he would benefit from that exact classic, you may add it instead of writing one: `gym add-leetcode <slug|number> --why '<why this problem now>'` (CLAUDE.md, "LeetCode problems"), then go to step 5 and skip the rest. It has no hidden tests aimed at his mistakes, so write your own when a target mistake matters. Never give him a link. If the command says Run is not built for it, tell him that problem needs trees, graphs or linked lists, which still have to be built in the app; Submit works.
+
 ## 2. Choose what the hidden tests aim at
 
 Pick one or two **active** mistakes from learnings.md that fit this topic. Prefer one that `gym stats` marks `fading`, else the one he has not hit for the longest time (oldest "Last seen"), so old mistakes come back and get tested. Build hidden tests around them. Record their tags in `meta.targets`.

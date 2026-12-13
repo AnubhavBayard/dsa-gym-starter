@@ -176,6 +176,26 @@ test('dashboard numbers equal `gym stats` for the same data', async () => {
   assert.match(learn.markdown, /^# Learnings/);
 });
 
+test('outside platforms: the file\'s days are in the stats, a change is pushed to the page, a sync with no handle reads nothing', async () => {
+  const ws = new WebSocket(`ws://127.0.0.1:${PORT}/ws`, { headers: { cookie, origin: BASE } });
+  const pushed = new Promise<boolean>((resolve) => {
+    const timer = setTimeout(() => resolve(false), 3000);
+    ws.on('message', (d: Buffer) => {
+      const m = JSON.parse(d.toString());
+      if (m.t === 'changed' && m.what.includes('data')) { clearTimeout(timer); resolve(true); }
+    });
+  });
+  await new Promise((r) => ws.on('open', r));
+  fs.writeFileSync(path.join(GYM_DIR, 'data', 'outside.json'), JSON.stringify({ leetcode: { handle: 'someone', at: null, error: null, days: { '2026-01-14': 2 }, ac: { 1: '2026-01-14' } } }));
+  assert.equal(await pushed, true, 'a changed message naming data');
+  ws.close();
+  const { calendar } = await json('GET', '/api/stats');
+  assert.deepEqual(calendar.outside.map((o: any) => [o.id, o.name, o.days, o.accepted]), [['leetcode', 'LeetCode', { '2026-01-14': 2 }, { '2026-01-14': 1 }]]);
+  // config.json names no handle: nothing is fetched, and the platform leaves the file
+  assert.deepEqual(await json('POST', '/api/outside/sync', {}), []);
+  assert.deepEqual((await json('GET', '/api/stats')).calendar.outside, []);
+});
+
 test('bad input is rejected', async () => {
   assert.equal((await req('POST', '/api/open/p9999-nope', {})).status, 404);
   assert.equal((await req('POST', '/api/open/..%2F..%2Fetc', {})).status, 404);
@@ -187,6 +207,7 @@ test('bad input is rejected', async () => {
     assert.equal((await req('POST', '/api/open-external', { url })).status, 400, String(url));
   }
   assert.equal((await req('POST', '/api/coach/teach', { text: ' \n ' })).status, 400);
+  assert.equal((await req('POST', '/api/tabs', {})).status, 503, 'no terminal, no Claude tabs');
   assert.equal((await req('POST', '/api/coach/focus', { text: 'Binary search, typed from memory' })).status, 200);
 });
 
@@ -240,4 +261,52 @@ test('approach nudges: no code, cost one level-1 hint once, free after giving up
   await json('POST', `/api/approach/${P3}`);
   assert.equal(hints(P3), 0);
   assert.equal((await req('POST', '/api/approach/p9999-nope', {})).status, 404);
+});
+
+test('advice: read-only cards, an unsolved app card locked without its text, a change pushed to the page', async () => {
+  const dir = path.join(GYM_DIR, 'advice');
+  fs.mkdirSync(dir, { recursive: true });
+  const ws = new WebSocket(`ws://127.0.0.1:${PORT}/ws`, { headers: { cookie, origin: BASE } });
+  const pushed = new Promise<boolean>((resolve) => {
+    const timer = setTimeout(() => resolve(false), 3000);
+    ws.on('message', (d: Buffer) => {
+      const m = JSON.parse(d.toString());
+      if (m.t === 'changed' && m.what.includes('advice')) { clearTimeout(timer); resolve(true); }
+    });
+  });
+  await new Promise((r) => ws.on('open', r));
+  fs.writeFileSync(path.join(dir, 'outside-demo.md'), '# Demo\n\n## Trick\nopen at once\n');
+  fs.writeFileSync(path.join(dir, 'p0002-first-and-last-sorted.md'), '# First and Last\n\n## Better way\nhidden for now\n'); // unsolved
+  fs.writeFileSync(path.join(dir, 'p0003-count-in-sorted.md'), '# Count\n\n## Trick\nopen: given up\n');
+  assert.equal(await pushed, true, 'a changed message naming advice');
+  ws.close();
+  const { cards, lockMs } = await json('GET', '/api/advice');
+  assert.equal(lockMs, 5 * 60_000, 'the page draws the countdown ring against the real lock');
+  const by = (k: string) => cards.find((c: any) => c.key === k);
+  assert.equal(by('outside-demo').text, '# Demo\n\n## Trick\nopen at once\n');
+  assert.equal(by('p0002-first-and-last-sorted').locked, true);
+  assert.equal(by('p0002-first-and-last-sorted').text, null);
+  assert.ok(!JSON.stringify(cards).includes('hidden for now'), 'a locked card never leaves the server');
+  assert.equal(by('p0003-count-in-sorted').locked, false);
+  assert.equal((await req('PUT', '/api/advice', {})).status, 404, 'no route writes advice');
+});
+
+test('advice: a corrupt advice.json or a bad data line never brings the server down', async () => {
+  const seen = path.join(GYM_DIR, 'data', 'advice.json');
+  const subs = path.join(GYM_DIR, 'data', 'submissions.jsonl');
+  const card = path.join(GYM_DIR, 'advice', 'p0002-first-and-last-sorted.md');
+  // the process still runs and answers (notes read no data file: boot would fail on the bad line by design)
+  const alive = async () => server.exitCode === null && server.signalCode === null && (await req('GET', '/api/notes')).status === 200;
+  fs.writeFileSync(seen, '{bad');
+  fs.appendFileSync(card, '\n## Small upgrades\nmore\n'); // the poll sees a change and reads the cards
+  await new Promise((r) => setTimeout(r, 800));
+  assert.equal(await alive().catch(() => false), true, 'alive after a corrupt advice.json');
+  assert.equal((await json('GET', '/api/advice')).cards.length >= 3, true, 'cards still listed');
+  const good = fs.readFileSync(subs, 'utf8');
+  fs.appendFileSync(subs, '{bad line\n');
+  fs.appendFileSync(card, 'and more\n');
+  await new Promise((r) => setTimeout(r, 800));
+  const ok = await alive().catch(() => false);
+  fs.writeFileSync(subs, good);
+  assert.equal(ok, true, 'alive after a bad submissions line');
 });

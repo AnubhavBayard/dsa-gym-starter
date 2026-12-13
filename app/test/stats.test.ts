@@ -119,3 +119,25 @@ test('streaks and mistake status', () => {
   assert.equal(stats([], []).avgScoreSolved, null);
   assert.equal(stats([], []).calendar.lastAccepted, null);
 });
+
+test('outside platforms: their days keep the streak and show beside the gym\'s own, which stay as they were', () => {
+  const m = meta('p0001-x', 1);
+  const pf = (days: Record<string, number>, ac: Record<string, string> = {}, acFrom: string | null = null) => ({ handle: 'someone', at: null, error: null, days, ac, acFrom });
+  const input = { problems: [m], submissions: [sub(m.id, 'AC', '2026-11-28T10:00:00+05:30')], events: [], mistakes: [], taxonomy, config: DEFAULT_CONFIG, now: NOW } as StatsInput;
+  const alone = computeStats(input).calendar;
+  assert.deepEqual([alone.currentStreak, alone.longestStreak, alone.lastAccepted, alone.outside], [0, 1, '2026-11-28', []]);
+  // the gym on 28 Nov, LeetCode on 29 and 30 Nov, Codeforces on 1 Dec (today): four days in a row
+  const c = computeStats({
+    ...input,
+    outside: {
+      leetcode: pf({ '2026-11-29': 4, '2026-11-30': 1 }, { a: '2026-11-30', b: '2026-11-30' }, '2026-11-30'),
+      codeforces: pf({ '2026-12-01': 2, '2026-10-01': 1 }, { 7: '2026-12-01' }),
+    },
+  }).calendar;
+  assert.deepEqual([c.currentStreak, c.longestStreak, c.lastAccepted], [4, 4, '2026-12-01']);
+  assert.deepEqual(c.days, { '2026-11-28': 1 }); // the gym's own
+  assert.deepEqual(c.accepted, { '2026-11-28': 1 });
+  assert.deepEqual(c.outside.map((o) => [o.id, o.name, o.accepted]), [['codeforces', 'Codeforces', { '2026-12-01': 1 }], ['leetcode', 'LeetCode', { '2026-11-30': 2 }]]); // in the platforms' fixed order
+  assert.deepEqual(c.outside[1].days, { '2026-11-29': 4, '2026-11-30': 1 });
+  assert.deepEqual(c.outside.map((o) => o.acceptedFrom), [null, '2026-11-30']); // from which day each platform's accepted are whole
+});

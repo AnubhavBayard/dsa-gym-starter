@@ -4,9 +4,13 @@
 // - An inline-code problem id (`p0001-find-in-sorted`) becomes a chip with that problem's status, title and level that
 //   opens it in Practice. The problem list and the open callback come from <ProblemRefs.Provider> (the shell sets it).
 // - Links go through the shell's desktop handler (http opens in his default browser).
+// - A ```visual fence is a drawing from the coach (shared/visual.ts): it is drawn in place of its source. The drawing
+//   code (./visual, with OpenUI's renderer) loads the first time a page shows one.
 import DOMPurify from 'dompurify';
 import { marked } from 'marked';
-import { createContext, useContext, useEffect, useMemo, useRef } from 'react';
+import { createContext, lazy, Suspense, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
+import { Skeleton } from './EmptyState';
 import { loadMonaco } from './monaco';
 
 export interface ProblemRef { id: string; title: string; level: number; status: string }
@@ -34,15 +38,91 @@ export function renderMarkdown(text: string, problems: ProblemRef[]): string {
     .replace(/<\/code><\/pre>/g, '</code></pre></div>');
 }
 
+// ---- images of the notes: `![alt|320|left](img/<name>)`, the way Obsidian writes a width (other readers show plain alt text).
+// alt | width in px | left or right (the text flows round it; neither: it stands on its own line).
+const NOTE_IMG = /^img\/([a-f0-9]{16}\.(?:png|jpg|gif|webp))$/;
+export interface ImgSpec { alt: string; w: number | null; align: 'left' | 'right' | null }
+export function parseImg(text: string): ImgSpec {
+  const [alt, ...rest] = text.split('|');
+  const w = rest.find((r) => /^\d{2,4}$/.test(r.trim()));
+  const align = rest.map((r) => r.trim()).find((r) => r === 'left' || r === 'right') as ImgSpec['align'] | undefined;
+  return { alt: alt.trim(), w: w ? Number(w) : null, align: align ?? null };
+}
+const IMG_LINK = /!\[([^\]\n]*)\]\((img\/[a-f0-9]{16}\.(?:png|jpg|gif|webp))\)/g;
+/** The note's text with the `k`-th link to image `src` given a new width or side. */
+export function setNoteImage(body: string, src: string, k: number, patch: Partial<ImgSpec>): string {
+  let seen = -1;
+  // shortcut: a link inside a code fence is counted too, so an image shown twice with one copy quoted in code could change the wrong one
+  return body.replace(IMG_LINK, (m, text: string, href: string) => {
+    if (href !== src || ++seen !== k) return m;
+    const s = { ...parseImg(text), ...patch };
+    return `![${[s.alt || 'image', s.w, s.align].filter(Boolean).join('|')}](${href})`;
+  });
+}
+// ---- checklists: `- [ ] item`, ticked where the note is read.
+const TASK = /^(\s*(?:>\s*)*(?:[-*+]|\d+[.)])\s+\[)[ xX](\]\s)/;
+/** The note's text with its `k`-th checklist item ticked or cleared. */
+export function setNoteTask(body: string, k: number, on: boolean): string {
+  let seen = -1, fence = false;
+  // shortcut: counts `- [ ]` lines outside code fences, the page counts checkboxes; a checkbox typed as raw HTML, or a `- [ ]` line inside an indented code block, shifts the count: parse with marked's lexer if that ever shows
+  return body.split('\n').map((l) => {
+    if (/^\s*(```|~~~)/.test(l)) fence = !fence;
+    return !fence && TASK.test(l) && ++seen === k ? l.replace(TASK, `$1${on ? 'x' : ' '}$2`) : l;
+  }).join('\n');
+}
+const ICON = { // 14 px marks for the bar on an image: on its own line (text above and below it: a box over one line read as a monitor), text to its right, text to its left
+  block: '<path d="M2 2h10M2 12h10"/><rect x="3" y="4.5" width="8" height="5" rx="1"/>',
+  left: '<rect x="2" y="2" width="5" height="6" rx="1"/><path d="M9 3h3M9 7h3M2 11h10"/>',
+  right: '<rect x="7" y="2" width="5" height="6" rx="1"/><path d="M2 3h3M2 7h3M2 11h10"/>',
+};
+const SIDE = { block: 'On its own line', left: 'Left, text beside it', right: 'Right, text beside it' };
+marked.use({ renderer: { image({ href, text }) {
+  const name = NOTE_IMG.exec(href)?.[1];
+  if (!name) return false; // any other image: as marked writes it (the page's policy loads only its own)
+  const s = parseImg(text), side = s.align ?? 'block';
+  const bar = (Object.keys(ICON) as (keyof typeof ICON)[]).map((k) =>
+    `<button type="button" data-wrap="${k}" aria-pressed="${k === side}" aria-label="${SIDE[k]}" data-tip="${SIDE[k]}"><svg viewBox="0 0 14 14" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" aria-hidden="true">${ICON[k]}</svg></button>`).join('');
+  return `<span class="md-img md-img-${side}" data-src="${esc(href)}"${s.w ? ` style="--w:${s.w}px"` : ''}><img src="/api/notes-img/${name}" alt="${esc(s.alt)}" draggable="false"><span class="md-img-bar">${bar}<button type="button" data-larger aria-label="View larger" data-tip="View larger"><svg viewBox="0 0 14 14" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8.5 2.5h3v3M11.5 2.5 8 6M5.5 11.5h-3v-3M2.5 11.5 6 8"/></svg></button></span><span class="md-img-grip" data-tip="Drag to resize"></span></span>`;
+} } });
+
 const LANG: Record<string, string> = { 'c++': 'cpp', cc: 'cpp', h: 'cpp', hpp: 'cpp' };
 
-export function Markdown({ text, className }: { text: string; className?: string }) {
+// `host` is the element made for one drawing; while it has `is-drawn`, the source block after it is hidden.
+// Only if the drawing code cannot load (the app was rebuilt under an open page) does the block show its source.
+function NoDrawing({ host }: { source: string; host: HTMLElement }) {
+  useLayoutEffect(() => { host.classList.remove('is-drawn'); }, [host]);
+  return null;
+}
+const Drawing = lazy(() => import('./visual').catch(() => ({ default: NoDrawing })));
+
+export function Markdown({ text, className, onTask }: {
+  text: string; className?: string;
+  /** Given: the checklist boxes can be ticked; called with the box's place among the boxes and its new state. */
+  onTask?(k: number, on: boolean): void;
+}) {
   const { problems, open } = useContext(ProblemRefs);
-  const html = useMemo(() => renderMarkdown(text, problems), [text, problems]);
+  const canTick = !!onTask;
+  const html = useMemo(() => {
+    const h = renderMarkdown(text, problems);
+    return canTick ? h.replace(/(<input\b[^>]*?) disabled(?:="")?/g, '$1') : h; // marked writes the boxes disabled
+  }, [text, problems, canTick]);
   const host = useRef<HTMLDivElement>(null);
 
+  // each ```visual block gets an element before it, and its drawing is rendered into that element
+  const [drawings, setDrawings] = useState<{ host: HTMLElement; source: string }[]>([]);
+  useLayoutEffect(() => {
+    const found = [...host.current!.querySelectorAll<HTMLElement>('code[data-lang="visual"]')].map((code) => {
+      const el = document.createElement('div');
+      el.className = 'md-visual is-drawn';
+      code.closest('.codeblock')!.before(el);
+      return { host: el, source: code.textContent ?? '' };
+    });
+    setDrawings((d) => (found.length || d.length ? found : d));
+    return () => found.forEach((f) => f.host.remove());
+  }, [html]);
+
   useEffect(() => {
-    const blocks = [...host.current!.querySelectorAll<HTMLElement>('code[data-lang]')];
+    const blocks = [...host.current!.querySelectorAll<HTMLElement>('code[data-lang]:not([data-lang="visual"])')];
     if (!blocks.length) return;
     let gone = false;
     loadMonaco().then((monaco) => Promise.all(blocks.map(async (code) => {
@@ -55,10 +135,15 @@ export function Markdown({ text, className }: { text: string; className?: string
   }, [html]);
 
   return (
-    <div ref={host} className={`md ${className ?? ''}`} dangerouslySetInnerHTML={{ __html: html }}
-      onClick={(e) => {
-        const id = (e.target as Element).closest?.<HTMLElement>('[data-problem]')?.dataset.problem;
-        if (id) open(id);
-      }} />
+    <>
+      <div ref={host} className={`md ${className ?? ''}`} dangerouslySetInnerHTML={{ __html: html }}
+        onClick={(e) => {
+          const box = e.target as HTMLInputElement;
+          if (onTask && box.matches?.('input[type="checkbox"]')) return onTask([...host.current!.querySelectorAll('input[type="checkbox"]')].indexOf(box), box.checked);
+          const id = (e.target as Element).closest?.<HTMLElement>('[data-problem]')?.dataset.problem;
+          if (id) open(id);
+        }} />
+      {drawings.map((d, k) => createPortal(<Suspense fallback={<Skeleton />}><Drawing source={d.source} host={d.host} /></Suspense>, d.host, String(k)))}
+    </>
   );
 }

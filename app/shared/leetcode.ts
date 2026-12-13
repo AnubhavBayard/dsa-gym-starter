@@ -1,0 +1,394 @@
+// LeetCode problems inside the gym: import (LeetCode's public GraphQL, no login), the hidden main() that feeds
+// LeetCode-format input into his `class Solution`, LeetCode's answer comparator, and Run / Submit on leetcode.com
+// with his Brave login (server/lc-cookies.py reads the two cookies fresh each time; they are never stored or printed).
+import { execFile } from 'node:child_process';
+import fs from 'node:fs';
+import path from 'node:path';
+import { promisify } from 'node:util';
+import { APP_DIR, LcFn, Meta, P, PROBLEM_ID, Source, allTopics, isoLocal, listProblems, loadConfig, loadTaxonomy, writeFileAtomic, writeJson } from './store';
+
+export class LcError extends Error {}
+const fail = (msg: string): never => {
+  throw new LcError(msg);
+};
+
+// ---- what Run on this laptop can feed --------------------------------------
+
+const SCALAR: Record<string, string> = { integer: 'int', long: 'long long', double: 'double', boolean: 'bool', string: 'string', character: 'char' };
+
+/** LeetCode's type name -> C++ type, or null when Run on this laptop cannot build that value yet. */
+export function cppType(t: string): string | null {
+  if (SCALAR[t]) return SCALAR[t];
+  const m = /^(.+)\[\]$/.exec(t) ?? /^list<(.+)>$/.exec(t);
+  const inner = m && cppType(m[1]);
+  return inner ? `vector<${inner}>` : null;
+}
+
+/** Why Run on this laptop cannot judge this problem (the LeetCode types it lacks), or null when it can. */
+export function unsupported(meta: Pick<Meta, 'source'>): string | null {
+  const fn = meta.source?.fn;
+  if (!fn) return 'a problem imported without its function details (run gym add-leetcode on it again)';
+  if (fn.systemdesign || fn.classname) return 'class design';
+  const types = [...fn.params.map((p) => p.type), ...(fn.return.type === 'void' ? [] : [fn.return.type])];
+  const bad = [...new Set(types.filter((t) => !cppType(t)))];
+  if (bad.length) return bad.join(', ');
+  if (fn.return.type === 'void' && fn.output?.paramindex === undefined) return 'a function that returns nothing';
+  return null;
+}
+
+/** The one plain sentence he sees when Run cannot judge a LeetCode problem here. */
+export const notBuilt = (why: string) =>
+  `Run on this laptop is not built for ${why} yet: trees, graphs and linked lists still have to be built. Submit still works.`;
+
+// ---- the hidden main() -----------------------------------------------------
+
+// Reads LeetCode's input format (one JSON-like value per line) and prints LeetCode's output format.
+const LIB = String.raw`namespace gym_lc {
+struct Reader {
+  const string& s;
+  size_t i = 0;
+  explicit Reader(const string& text) : s(text) {}
+  void ws() { while (i < s.size() && isspace((unsigned char)s[i])) i++; }
+  [[noreturn]] void bad(const char* what) { fprintf(stderr, "gym: expected %s at character %zu of the input line: %s\n", what, i + 1, s.c_str()); exit(3); }
+  bool lit(const char* w) { ws(); size_t n = strlen(w); if (s.compare(i, n, w) == 0) { i += n; return true; } return false; }
+  string number() { ws(); size_t j = i; while (i < s.size() && (isdigit((unsigned char)s[i]) || strchr("+-.eE", s[i]))) i++; if (j == i) bad("a number"); return s.substr(j, i - j); }
+  void read(int& x) { x = (int)stoll(number()); }
+  void read(long long& x) { x = stoll(number()); }
+  void read(double& x) { x = stod(number()); }
+  void read(bool& x) { if (lit("true")) x = true; else if (lit("false")) x = false; else bad("true or false"); }
+  void read(string& x) {
+    ws();
+    if (i >= s.size() || s[i] != '"') bad("a string in double quotes");
+    x.clear();
+    for (i++; i < s.size() && s[i] != '"'; i++) {
+      if (s[i] == '\\' && i + 1 < s.size()) { char c = s[++i]; x += c == 'n' ? '\n' : c == 't' ? '\t' : c; }
+      else x += s[i];
+    }
+    if (i >= s.size()) bad("the closing quote");
+    i++;
+  }
+  void read(char& x) { string t; read(t); if (t.size() != 1) bad("one character"); x = t[0]; }
+  template <class T> void read(vector<T>& v) {
+    v.clear();
+    if (!lit("[")) bad("[");
+    if (lit("]")) return;
+    do { T x; read(x); v.push_back(x); } while (lit(","));
+    if (!lit("]")) bad("]");
+  }
+};
+inline void put(int x) { printf("%d", x); }
+inline void put(long long x) { printf("%lld", x); }
+inline void put(double x) { printf("%.5f", x); }
+inline void put(bool x) { fputs(x ? "true" : "false", stdout); }
+inline void put(const string& x) { putchar('"'); for (char c : x) { if (c == '"' || c == '\\') putchar('\\'); putchar(c); } putchar('"'); }
+inline void put(char c) { put(string(1, c)); }
+template <class T> void put(const vector<T>& v) { putchar('['); for (size_t k = 0; k < v.size(); k++) { if (k) putchar(','); put(v[k]); } putchar(']'); }
+// his prints (cout, printf, cerr) go anywhere; the answer is the line after the last marker line
+template <class T> void answer(const T& x) { cout.flush(); fflush(stdout); fputs("\n\x1eLCANSWER\x1e\n", stdout); put(x); putchar('\n'); }
+vector<string> lines() {
+  vector<string> out;
+  string line;
+  while (getline(cin, line)) {
+    if (!line.empty() && line.back() == '\r') line.pop_back();
+    if (line.find_first_not_of(" \t") != string::npos) out.push_back(line);
+  }
+  return out;
+}
+}
+`;
+
+/** His code (a LeetCode `class Solution`) plus a generated main() that runs it on one LeetCode-format input. */
+export function lcProgram(meta: Pick<Meta, 'source'>, code: string): string {
+  const why = unsupported(meta);
+  if (why) fail(notBuilt(why));
+  const fn = meta.source!.fn!;
+  const n = fn.params.length;
+  const names = fn.params.map((p) => p.name).join(', ');
+  const main = [
+    'int main() {',
+    '  vector<string> gym_in = gym_lc::lines();',
+    `  if (gym_in.size() < ${n}) { fprintf(stderr, "gym: the input needs ${n} line${n === 1 ? '' : 's'}, one per parameter (${names}); it has %zu\\n", gym_in.size()); return 3; }`,
+    ...fn.params.map((p, i) => `  ${cppType(p.type)} gym_p${i}; { gym_lc::Reader r(gym_in[${i}]); r.read(gym_p${i}); }`),
+    '  Solution gym_s;',
+    `  ${fn.return.type === 'void' ? '' : `${cppType(fn.return.type)} gym_r = `}gym_s.${fn.name}(${fn.params.map((_, i) => `gym_p${i}`).join(', ')});`,
+    `  gym_lc::answer(${fn.return.type === 'void' ? `gym_p${fn.output!.paramindex}` : 'gym_r'});`,
+    '  return 0;',
+    '}',
+  ];
+  // the include stays first, so the judge's precompiled header applies; #line keeps compiler messages on his line numbers
+  // a second #include <bits/stdc++.h> breaks the judge's precompiled header (GCC then finds no header in its folder):
+  // it is included already, so his own one becomes an empty line and his line numbers stay
+  const body = code.replace(/^[ \t]*#[ \t]*include[ \t]*<bits\/stdc\+\+\.h>.*$/gm, '');
+  return ['#include <bits/stdc++.h>', 'using namespace std;', '#line 1 "gym-lib.cpp"', LIB, '#line 1 "main.cpp"', body, '#line 1 "gym-main.cpp"', ...main, ''].join('\n');
+}
+
+export const LC_MARK = '\n\x1eLCANSWER\x1e\n';
+
+/** A driver run's stdout -> the answer (after the last marker) and his prints (before it, plus stderr). No marker: no answer. */
+export function splitAnswer(stdout: string, stderr: string): { answer: string | null; prints: string } {
+  const at = stdout.lastIndexOf(LC_MARK);
+  const before = at < 0 ? stdout : stdout.slice(0, at);
+  return { answer: at < 0 ? null : stdout.slice(at + LC_MARK.length), prints: before + stderr };
+}
+
+/**
+ * His code as sent to LeetCode: his prints switched off, so debug `cout` lines never slow or break LeetCode's judging.
+ * `if (true) {} else std::cout` keeps if/else pairing (`if (a) cout << x; else y;`). The headers come first so the
+ * macros never touch their declarations; #undef at the end because LeetCode appends its own main() after his code.
+ */
+export function lcWrap(code: string): string {
+  return [
+    '#include <bits/stdc++.h>', 'using namespace std;',
+    '#define cout if (true) {} else std::cout', '#define cerr if (true) {} else std::cerr', '#define printf(...) ((void)0)',
+    '#line 1', code.replace(/\bstd\s*::\s*(cout|cerr|printf)\b/g, '$1'),
+    '#undef cout', '#undef cerr', '#undef printf', '',
+  ].join('\n');
+}
+
+/** The compiler's text for a LeetCode program. GCC quotes source lines from the file on disk, which holds the hidden
+ *  main() as well, so a quote would show the wrong line: they are dropped (the message and his line number stay). */
+export const lcCompileText = (stderr: string) => stderr.split('\n').filter((l) => !/^\s*\d*\s*\|/.test(l)).join('\n');
+
+// ---- comparing like LeetCode -----------------------------------------------
+
+const json = (s: string): unknown => {
+  try {
+    return JSON.parse(s.trim());
+  } catch {
+    return undefined;
+  }
+};
+function same(a: unknown, b: unknown): boolean {
+  if (typeof a === 'number' && typeof b === 'number') return Math.abs(a - b) <= 1e-5;
+  if (Array.isArray(a) && Array.isArray(b)) return a.length === b.length && a.every((x, i) => same(x, b[i]));
+  return a === b;
+}
+const sorted = (x: unknown) => (Array.isArray(x) ? [...x].sort((p, q) => (JSON.stringify(p) < JSON.stringify(q) ? -1 : 1)) : x);
+
+/** LeetCode's answer check: JSON deep-equal, numbers within 1e-5, top-level order ignored when the statement says "any order". */
+export function lcMatch(expected: string, got: string, anyOrder = false): boolean {
+  const a = json(expected), b = json(got);
+  if (a !== undefined && b !== undefined) return anyOrder ? same(sorted(a), sorted(b)) : same(a, b);
+  return expected.replace(/\s+/g, '') === got.replace(/\s+/g, '');
+}
+
+// ---- import ----------------------------------------------------------------
+
+export interface LcQuestion {
+  questionId: string; questionFrontendId: string; title: string; titleSlug: string; difficulty: string; content: string | null;
+  isPaidOnly: boolean; topicTags: { slug: string }[]; codeSnippets: { langSlug: string; code: string }[] | null;
+  metaData: string; exampleTestcaseList: string[];
+}
+
+const decode = (s: string) => s.replace(/&nbsp;/g, ' ').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&#39;/g, "'").replace(/&amp;/g, '&');
+const text = (html: string) => decode(html.replace(/<sup>(.*?)<\/sup>/g, '^$1').replace(/<[^>]+>/g, '')).replace(/[ \t]+\n/g, '\n').trim();
+
+/** LeetCode's statement HTML -> the gym's problem.md (description, follow-up, constraints, explanations) and the examples' outputs. */
+export function shapeStatement(content: string) {
+  // three shapes seen: <strong class="example">Example 1:</strong> with <pre> or example-block divs, and plain <strong>Example 1:</strong>
+  const ex1 = content.search(/<strong[^>]*>\s*Example 1:/);
+  if (ex1 < 0) fail('the statement has no "Example 1" in the shape the importer knows');
+  const desc = content.slice(0, content.lastIndexOf('<p', ex1)).replace(/(<p>&nbsp;<\/p>\s*)+$/, '').trim();
+  const cAt = content.search(/<strong>Constraints:<\/strong>/);
+  const exHtml = cAt < 0 ? content.slice(ex1) : content.slice(ex1, content.lastIndexOf('<p', cAt));
+  const examples = exHtml.split(/<strong[^>]*>\s*Example \d+:\s*<\/strong>/).slice(1).map((chunk) => {
+    const m = /Input:\s*([\s\S]*?)\s*Output:\s*([\s\S]*?)(?:\s*Explanation:\s*([\s\S]*))?$/.exec(text(chunk));
+    if (!m) fail('an example is not in the shape the importer knows: ' + text(chunk).slice(0, 80));
+    return { output: m![2].trim(), explanation: (m![3] ?? '').trim() };
+  });
+  let constraints: string[] = [];
+  let rest = '';
+  if (cAt >= 0) {
+    const after = content.slice(cAt);
+    const ul = /<ul>([\s\S]*?)<\/ul>/.exec(after);
+    constraints = ul ? [...ul[1].matchAll(/<li>([\s\S]*?)<\/li>/g)].map((x) => text(x[1])) : [];
+    rest = (ul ? after.slice(ul.index + ul[0].length) : '').replace(/<p>&nbsp;<\/p>/g, '').trim();
+  }
+  const md = [desc, '', rest, '', '## Constraints', '', ...constraints.map((c) => `- ${c}`), ''];
+  const expl = examples.map((e, i) => (e.explanation ? `**Example ${i + 1}:** ${e.explanation}` : '')).filter(Boolean);
+  if (expl.length) md.push('## Explanation', '', expl.join('\n\n'), '');
+  return { markdown: md.join('\n'), outputs: examples.map((e) => e.output), anyOrder: /any order/i.test(text(content)) };
+}
+
+// LeetCode's topic tags -> the gym's fixed topics (`gym tags`); the rest are dropped.
+const TAGS: Record<string, string> = {
+  array: 'arrays', string: 'strings', math: 'math-basics', sorting: 'sorting', recursion: 'recursion', 'hash-table': 'hashing',
+  counting: 'hashing', 'two-pointers': 'two-pointers', 'sliding-window': 'sliding-window', 'prefix-sum': 'prefix-sums',
+  'binary-search': 'binary-search', greedy: 'greedy', 'bit-manipulation': 'bit-manipulation', backtracking: 'backtracking',
+  stack: 'stack', queue: 'queue-deque', 'linked-list': 'linked-list', 'heap-priority-queue': 'heap', tree: 'trees',
+  'binary-tree': 'trees', 'binary-search-tree': 'bst', trie: 'tries', graph: 'graph-traversal', 'breadth-first-search': 'graph-traversal',
+  'depth-first-search': 'graph-traversal', 'shortest-path': 'shortest-paths', 'union-find': 'dsu', 'dynamic-programming': 'dp-1d',
+};
+const LEVEL: Record<string, number> = { Easy: 2, Medium: 3, Hard: 5 };
+
+/** Writes (or refreshes in place: same slug, same id) a LeetCode question as a gym problem. His workspace code is kept. */
+export function writeLeetCodeProblem(q: LcQuestion, opts: { why?: string; topic?: string } = {}) {
+  if (q.isPaidOnly) fail(`LeetCode ${q.questionFrontendId} "${q.title}" is a premium problem: the gym imports free problems only`);
+  const snippet = q.codeSnippets?.find((c) => c.langSlug === 'cpp')?.code;
+  if (!q.content || !snippet) fail(`LeetCode ${q.questionFrontendId} has no C++ version`);
+  const fn = JSON.parse(q.metaData) as LcFn;
+  const s = shapeStatement(q.content!);
+  const n = Math.min(s.outputs.length, q.exampleTestcaseList.length);
+  if (!n) fail(`LeetCode ${q.questionFrontendId}: no examples found`);
+
+  const known = allTopics(loadTaxonomy());
+  if (opts.topic && !known.includes(opts.topic)) fail(`unknown topic "${opts.topic}". Run \`gym tags\` for the list.`);
+  const old = listProblems().find((m) => m.source?.slug === q.titleSlug);
+  const mapped = q.topicTags.map((t) => TAGS[t.slug]).filter((t) => t && known.includes(t));
+  const topics = [...new Set([...(opts.topic ? [opts.topic] : old?.topics ?? []), ...mapped])];
+  if (!topics.length) fail(`none of LeetCode's tags for this problem is a gym topic: pass --topic (see \`gym tags\`)`);
+
+  let id = old?.id;
+  if (!id) {
+    fs.mkdirSync(P.problems(), { recursive: true });
+    const ids = fs.readdirSync(P.problems()).filter((x) => PROBLEM_ID.test(x));
+    id = `p${String(Math.max(0, ...ids.map((x) => Number(x.slice(1, 5)))) + 1).padStart(4, '0')}-${q.titleSlug}`;
+    if (!PROBLEM_ID.test(id)) fail(`cannot make a problem id from the slug "${q.titleSlug}"`);
+  }
+  const dir = P.problem(id);
+  const limits = loadConfig().limits;
+  const source: Source = {
+    platform: 'leetcode', num: q.questionFrontendId, slug: q.titleSlug, difficulty: q.difficulty,
+    url: `https://leetcode.com/problems/${q.titleSlug}/`, questionId: q.questionId, fn, anyOrder: s.anyOrder,
+  };
+  const meta: Meta = {
+    id, title: q.title, topics, level: LEVEL[q.difficulty] ?? 3,
+    timeLimitMs: old?.timeLimitMs ?? limits.timeLimitMs, memoryLimitMb: old?.memoryLimitMb ?? limits.memoryLimitMb,
+    checker: 'leetcode', targets: [], why: opts.why?.trim() || old?.why || `LeetCode ${q.questionFrontendId}`,
+    createdAt: old?.createdAt ?? isoLocal(), status: 'ready', source,
+  };
+  const tests = path.join(dir, 'tests');
+  fs.mkdirSync(tests, { recursive: true });
+  for (const f of fs.readdirSync(tests)) if (/^sample-\d+\.(in|out)$/.test(f)) fs.rmSync(path.join(tests, f)); // a refresh may have fewer examples
+  for (let i = 0; i < n; i++) {
+    fs.writeFileSync(path.join(tests, `sample-${i + 1}.in`), q.exampleTestcaseList[i].trim() + '\n');
+    fs.writeFileSync(path.join(tests, `sample-${i + 1}.out`), s.outputs[i] + '\n');
+  }
+  fs.writeFileSync(path.join(dir, 'problem.md'), s.markdown);
+  writeJson(path.join(dir, 'meta.json'), meta); // last: the problem shows up only once its files are there
+  if (!fs.existsSync(P.workspace(id))) writeFileAtomic(P.workspace(id), snippet + '\n');
+  return { id, refreshed: !!old, unsupported: unsupported(meta) };
+}
+
+// ---- talking to leetcode.com -----------------------------------------------
+
+const UA = 'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Safari/537.36';
+const noSync = () => {
+  if (process.env.GYM_NO_SYNC === '1') fail('LeetCode calls are switched off here (GYM_NO_SYNC=1).');
+};
+
+async function http(method: string, url: string, headers: Record<string, string>, body?: unknown) {
+  noSync();
+  let r: Response;
+  try {
+    r = await fetch(url, { method, headers: { 'User-Agent': UA, 'Content-Type': 'application/json', ...headers }, body: body === undefined ? undefined : JSON.stringify(body), signal: AbortSignal.timeout(30000) });
+  } catch {
+    return fail('Could not reach leetcode.com: check the internet connection and try again.');
+  }
+  if (r.status === 401 || r.status === 403) fail('LeetCode did not accept the Brave login: sign in to leetcode.com in Brave again, then retry.');
+  if (r.status === 429) fail('LeetCode asks to slow down: wait a minute, then try again.');
+  if (!r.ok) fail(`LeetCode answered with an error (HTTP ${r.status}): try again in a minute.`);
+  try {
+    return await r.json();
+  } catch {
+    return fail('LeetCode sent an answer the gym does not understand.');
+  }
+}
+
+const gql = async (query: string, variables: Record<string, unknown>) =>
+  (await http('POST', 'https://leetcode.com/graphql', { Referer: 'https://leetcode.com/problemset/' }, { query, variables })).data;
+
+/** slug, number or problem URL -> slug. A number is looked up with LeetCode's public problem search. */
+export async function resolveSlug(ref: string): Promise<string> {
+  const url = /leetcode\.com\/problems\/([a-z0-9-]+)/.exec(ref);
+  if (url) return url[1];
+  if (/^\d+$/.test(ref)) {
+    const list = await gql('query q($f:QuestionListFilterInput){questionList(categorySlug:"",limit:50,skip:0,filters:$f){data{questionFrontendId titleSlug}}}', { f: { searchKeywords: ref } });
+    const hit = list?.questionList?.data?.find((x: { questionFrontendId: string }) => x.questionFrontendId === ref);
+    return hit ? hit.titleSlug : fail(`LeetCode has no problem number ${ref}`);
+  }
+  if (/^[a-z0-9]+(-[a-z0-9]+)*$/.test(ref)) return ref;
+  return fail(`"${ref}" is not a LeetCode problem: give its slug (two-sum), number (1) or link`);
+}
+
+export async function importLeetCode(ref: string, opts: { why?: string; topic?: string } = {}) {
+  const slug = await resolveSlug(ref.trim());
+  const d = await gql('query q($s:String!){question(titleSlug:$s){questionId questionFrontendId title titleSlug difficulty content isPaidOnly topicTags{slug} codeSnippets{langSlug code} metaData exampleTestcaseList}}', { s: slug });
+  if (!d?.question) fail(`LeetCode has no problem "${slug}"`);
+  return writeLeetCodeProblem(d.question, opts);
+}
+
+const COOKIE_ERRORS: Record<string, string> = {
+  'no-brave': "Brave's cookie file was not found: sign in to leetcode.com in Brave first.",
+  'keyring-locked': "The desktop keyring is locked, so Brave's login cannot be read: unlock it and try again.",
+  'signed-out': 'Brave is not signed in to leetcode.com: sign in there, then try again.',
+  'no-module': "python3 lacks the secretstorage or cryptography module needed to read Brave's login.",
+};
+
+/** His two LeetCode cookies, read from Brave now. Kept in memory for one request; never stored, logged or printed. */
+async function login() {
+  noSync();
+  try {
+    const { stdout } = await promisify(execFile)('python3', ['-I', path.join(APP_DIR, 'server', 'lc-cookies.py')], { timeout: 20000 });
+    const c = JSON.parse(stdout) as { LEETCODE_SESSION: string; csrftoken: string };
+    if (!c.LEETCODE_SESSION || !c.csrftoken) throw new Error();
+    return c;
+  } catch (e: any) {
+    // the helper prints one code word on stderr, never a cookie
+    return fail(COOKIE_ERRORS[String(e?.stderr ?? '').trim()] ?? "Could not read the LeetCode login from Brave.");
+  }
+}
+
+/** Sends `path` with his login, then polls LeetCode's check endpoint until the verdict is in. */
+async function judgeOnLeetCode(source: Source, endpoint: 'interpret_solution' | 'submit', body: Record<string, unknown>) {
+  if (!source.questionId) fail('This problem was imported before LeetCode Run existed: run `gym add-leetcode ' + source.slug + '` again.');
+  const c = await login();
+  const h = {
+    Cookie: `LEETCODE_SESSION=${c.LEETCODE_SESSION}; csrftoken=${c.csrftoken}`, 'x-csrftoken': c.csrftoken,
+    Referer: `https://leetcode.com/problems/${source.slug}/`, Origin: 'https://leetcode.com',
+  };
+  const start = await http('POST', `https://leetcode.com/problems/${source.slug}/${endpoint}/`, h, { lang: 'cpp', question_id: source.questionId, ...body });
+  const id = start.interpret_id ?? start.submission_id;
+  if (!id) fail('LeetCode did not take the code: try again in a minute.');
+  for (let i = 0; i < 90; i++) {
+    await new Promise((ok) => setTimeout(ok, 1000));
+    const r = await http('GET', `https://leetcode.com/submissions/detail/${id}/check/`, h);
+    if (r.state === 'SUCCESS') return { ...r, id: String(id) };
+  }
+  return fail('LeetCode did not finish judging within 90 seconds: look at the problem on leetcode.com.');
+}
+
+/** LeetCode's Run on one custom input: its own expected answer, and what his code printed there. */
+export async function lcRun(source: Source, code: string, input: string) {
+  const r = await judgeOnLeetCode(source, 'interpret_solution', { typed_code: lcWrap(code), data_input: input.trim() });
+  return {
+    expected: (r.expected_code_answer ?? []).filter((x: string) => x !== '').join('\n'),
+    got: (r.code_answer ?? []).filter((x: string) => x !== '').join('\n'),
+    status: String(r.status_msg ?? ''),
+    error: String(r.full_compile_error || r.compile_error || r.full_runtime_error || r.runtime_error || ''),
+  };
+}
+
+export interface LcVerdict {
+  verdict: 'AC' | 'WA' | 'TLE' | 'RE' | 'CE';
+  detail?: string; // what LeetCode called it when the gym's verdict is coarser (memory / output limit)
+  id: string; status: string; passed: number; total: number;
+  runtime?: string; runtimePercentile?: number; memory?: string; memoryPercentile?: number;
+  input?: string; expected?: string; output?: string; stdout?: string; error?: string;
+}
+
+/** LeetCode's Submit. Status codes from its check endpoint: 10 AC, 11 WA, 12 MLE, 13 OLE, 14 TLE, 15 RE, 20 CE. */
+export async function lcSubmit(source: Source, code: string): Promise<LcVerdict> {
+  const r = await judgeOnLeetCode(source, 'submit', { typed_code: lcWrap(code) });
+  const map: Record<number, [LcVerdict['verdict'], string?]> = { 10: ['AC'], 11: ['WA'], 12: ['RE', 'memory limit exceeded'], 13: ['RE', 'output limit exceeded'], 14: ['TLE'], 15: ['RE'], 20: ['CE'] };
+  const v = map[r.status_code];
+  if (!v) fail(`LeetCode could not judge it ("${r.status_msg ?? 'unknown'}"): try Submit again.`);
+  const num = (x: unknown) => (typeof x === 'number' ? Math.round(x * 100) / 100 : undefined);
+  const str = (x: unknown) => (typeof x === 'string' && x !== '' ? x : undefined);
+  return {
+    verdict: v[0], detail: v[1], id: r.id, status: String(r.status_msg), passed: Number(r.total_correct) || 0, total: Number(r.total_testcases) || 0,
+    runtime: str(r.status_runtime), runtimePercentile: num(r.runtime_percentile), memory: str(r.status_memory), memoryPercentile: num(r.memory_percentile),
+    input: str(r.last_testcase), expected: str(r.expected_output), output: str(r.code_output), stdout: str(r.std_output),
+    error: str(r.full_compile_error || r.compile_error || r.full_runtime_error || r.runtime_error),
+  };
+}

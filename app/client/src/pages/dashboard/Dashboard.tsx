@@ -76,8 +76,14 @@ export function Dashboard({ dataVersion, current }: { dataVersion: number; curre
   const today = localDay();
   const view = useMemo(() => {
     if (!stats) return null;
-    const { days, accepted } = stats.calendar;
-    const empty = Object.keys(days).length === 0;
+    const empty = Object.keys(stats.calendar.days).length === 0; // nothing done in the gym itself: the first-rep screen
+    // the streak's week dots count the gym and every linked platform, as the streak does (shared/stats.ts)
+    const sum = (k: 'days' | 'accepted') => {
+      const t = { ...stats.calendar[k] };
+      for (const o of stats.calendar.outside ?? []) for (const [d, n] of Object.entries(o[k])) t[d] = (t[d] ?? 0) + n;
+      return t;
+    };
+    const days = sum('days'), accepted = sum('accepted');
     const first = stats.problems[0] ?? null;
     const practised = stats.topics.filter((t) => t.practised);
     // the selected topic: his last pick, else the one practised most recently, else the first problem's topic
@@ -143,7 +149,9 @@ export function Dashboard({ dataVersion, current }: { dataVersion: number; curre
           </div>
           <span className="meter meter-kpi" role="img" aria-label={`Average score ${stats.avgScoreSolved ?? 'none'}`}><i style={{ width: `${stats.avgScoreSolved ?? 0}%` }} /></span>
         </div>
-        <div className="kpi" data-kpi="streak" data-tip={'Days in a row with at least one submission.\nA check marks a day with an Accepted.'}>
+        <div className="kpi" data-kpi="streak" data-tip={stats.calendar.outside?.length
+          ? 'Days in a row with at least one submission, here or on a linked platform, whatever the calendar shows.\nA check marks a day with a known Accepted.'
+          : 'Days in a row with at least one submission.\nA check marks a day with an Accepted.'}>
           <div>
             <div className="kpi-fig"><b className="num" data-f="current">{currentStreak}</b><span>days in a row</span></div>
             <div className="kpi-label">

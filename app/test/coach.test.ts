@@ -1,13 +1,17 @@
 import './env';
 import assert from 'node:assert/strict';
-import { ChildProcess, spawn } from 'node:child_process';
+import { ChildProcess, execFileSync, spawn } from 'node:child_process';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { after, before, test } from 'node:test';
 import WebSocket from 'ws';
 import { initGym } from '../launcher/init';
 import { buildProblem, newProblem } from '../shared/problems';
-import { APP_DIR, DEFAULT_CONFIG, GYM_DIR, P, writeJson } from '../shared/store';
+import { readDay } from '../shared/chats';
+import { chatFromToday } from '../server/coach';
+import { APP_DIR, DEFAULT_CONFIG, GYM_DIR, P, localDay, writeJson } from '../shared/store';
+import { parseHandover } from '../server/tabs';
 
 const PORT = 4900 + Math.floor(Math.random() * 90);
 const BASE = `http://127.0.0.1:${PORT}`;
@@ -17,6 +21,9 @@ let ws: WebSocket;
 let screen = '';
 let status: any = {};
 let problem = '';
+const tabScreen: Record<string, string> = {}; // Claude tabs' screens, by tab id
+let tabList: { id: string; title: string; live: boolean }[] = [];
+const CONFIG_DIR = fs.mkdtempSync(path.join(os.tmpdir(), 'gym-claude-config-')); // where the server looks for tab chats
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 async function until(what: string, cond: () => boolean, ms = 10000) {
@@ -36,6 +43,12 @@ function connect(): Promise<WebSocket> {
     const s = new WebSocket(`ws://127.0.0.1:${PORT}/ws`, { headers: { cookie, origin: BASE } });
     s.on('message', (m) => {
       const msg = JSON.parse(m.toString());
+      if (msg.tab) {
+        if (msg.t === 'term') tabScreen[msg.tab] = (tabScreen[msg.tab] ?? '') + msg.d;
+        if (msg.t === 'term-reset') tabScreen[msg.tab] = '';
+        return;
+      }
+      if (msg.t === 'tabs') tabList = msg.list;
       if (msg.t === 'term') screen += msg.d;
       if (msg.t === 'term-reset') screen = '';
       if (msg.t === 'coach') status = msg;
@@ -59,11 +72,12 @@ before(async () => {
   w('ref/solution.cpp', '#include <bits/stdc++.h>\nusing namespace std;\n\nint main() {\n    long long x;\n    cin >> x;\n    cout << 2 * x << "\\n";\n    return 0;\n}\n');
   ['sample-1', 'sample-2', '01-min', '02-a', '03-b', '04-c', '05-d', '06-e', '07-f', '08-max'].forEach((n, i) => w(`tests/${n}.in`, `${i * 7}\n`));
   await buildProblem(problem);
-  writeJson(P.config(), { ...DEFAULT_CONFIG, coachCommand: process.execPath, coachArgs: [path.join(APP_DIR, 'test', 'fixtures', 'stub-coach.js')] });
+  const stub = path.join(APP_DIR, 'test', 'fixtures', 'stub-coach.js');
+  writeJson(P.config(), { ...DEFAULT_CONFIG, setupDone: true, coachCommand: process.execPath, coachArgs: [stub], tabArgs: [stub] });
 
   server = spawn(process.execPath, [path.join(APP_DIR, 'dist', 'server', 'index.js')], {
     env: {
-      ...process.env, GYM_DIR, GYM_PORT: String(PORT), STUB_START_DELAY: '1200', GYM_COACH_WAIT_MS: '20000',
+      ...process.env, GYM_DIR, GYM_PORT: String(PORT), STUB_START_DELAY: '1200', GYM_COACH_WAIT_MS: '20000', CLAUDE_CONFIG_DIR: CONFIG_DIR,
       ANTHROPIC_API_KEY: 'sk-ant-should-not-leak', ANTHROPIC_AUTH_TOKEN: 'tok-should-not-leak', CLAUDECODE: '1',
     },
     stdio: ['ignore', 'pipe', 'inherit'],
@@ -83,6 +97,7 @@ before(async () => {
 after(() => {
   ws?.close();
   server?.kill();
+  fs.rmSync(CONFIG_DIR, { recursive: true, force: true });
 });
 
 test('the coach starts once the pane has reported its size, and at that size', async () => {
@@ -118,10 +133,41 @@ test('typing in the pane reaches the coach; resize reaches the pty', async () =>
   await until('idle', () => status.ready && !status.busy);
   ws.send(JSON.stringify({ t: 'resize', cols: 91, rows: 27 }));
   await until('resize', () => screen.includes('SIZE=91x27'));
+  // the same size again comes after an attach: the width is nudged and set back, so Claude Code repaints
+  ws.send(JSON.stringify({ t: 'resize', cols: 91, rows: 27 }));
+  await until('repaint nudge', () => /SIZE=90x27[\s\S]*SIZE=91x27/.test(screen));
   ws.send(JSON.stringify({ t: 'input', d: 'what problem am I on?' }));
   ws.send(JSON.stringify({ t: 'input', d: '\r' }));
   await until('typed line', () => screen.includes('DONE: what problem am I on?'));
   await until('idle', () => !status.busy);
+});
+
+test('the hooks write the day\'s chat log: his message, then the coach\'s last message', async () => {
+  const log = readDay(localDay(new Date()));
+  const mine = log.find((e) => e.q === 'what problem am I on?');
+  assert.ok(mine, `no such exchange in ${JSON.stringify(log)}`);
+  assert.equal(mine.a, 'DONE: what problem am I on?');
+  assert.match(mine.time, /^\d\d:\d\d$/);
+  assert.deepEqual([log[0].q, log[0].a], ['/gym-hint', 'DONE: /gym-hint'], 'a request the app typed is logged too, and the start of the session logged nothing before it');
+});
+
+test('only a conversation of today is continued on launch', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'gym-chats-'));
+  assert.equal(chatFromToday(dir, '2026-12-11'), false, 'no conversation at all');
+  assert.equal(chatFromToday(path.join(dir, 'missing'), '2026-12-11'), false, 'no folder at all');
+  const at = (name: string, iso: string) => {
+    fs.writeFileSync(path.join(dir, name), '{}\n');
+    fs.utimesSync(path.join(dir, name), new Date(iso), new Date(iso));
+    return localDay(iso);
+  };
+  const old = at('a.jsonl', '2026-12-09T12:00:00');
+  assert.equal(chatFromToday(dir, localDay('2026-12-11T12:00:00')), false, 'the newest one is two days old');
+  assert.equal(chatFromToday(dir, old), true);
+  at('notes.txt', '2026-12-11T12:00:00');
+  assert.equal(chatFromToday(dir, localDay('2026-12-11T12:00:00')), false, 'only conversation files count');
+  at('b.jsonl', '2026-12-11T12:00:00');
+  assert.equal(chatFromToday(dir, localDay('2026-12-11T12:00:00')), true);
+  fs.rmSync(dir, { recursive: true, force: true });
 });
 
 test('Submit asks for a review, and the hook context carries the new submission', async () => {
@@ -177,4 +223,91 @@ test('Review toggle off: Submit does not ask the coach', async () => {
   await sleep(1500);
   assert.ok(!screen.includes(`/gym-review ${r.n}`));
   assert.equal(JSON.parse(fs.readFileSync(P.config(), 'utf8')).coachReviews, false);
+});
+
+// ---- Claude tabs (server/tabs.ts) ------------------------------------------
+
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+const tabArgs = (id: string) => JSON.parse(/STUB READY args=(\[.*?\])/.exec(tabScreen[id] ?? '')?.[1] ?? 'null');
+const running = (sessionId: string) => {
+  try {
+    return execFileSync('pgrep', ['-f', sessionId], { encoding: 'utf8' }).trim().length > 0;
+  } catch {
+    return false; // pgrep exits 1 when nothing matches
+  }
+};
+
+test('a Claude tab is his own Claude Code in the project folder, at the pane size, without the coach arguments', async () => {
+  const tab = await post('/api/tabs', { cols: 90, rows: 20 });
+  assert.equal(tab.title, 'Claude 1');
+  await until('the tab starts', () => /SIZE=90x20/.test(tabScreen[tab.id] ?? ''));
+  const args = tabArgs(tab.id);
+  assert.equal(args.length, 2, JSON.stringify(args));
+  assert.equal(args[0], '--session-id');
+  assert.match(args[1], UUID);
+  assert.ok(tabScreen[tab.id].includes(`CWD=${path.dirname(APP_DIR)}`), tabScreen[tab.id]);
+  assert.match(tabScreen[tab.id], /APIKEY=absent AUTHTOKEN=absent CLAUDECODE=absent/);
+  assert.ok(!screen.includes('--session-id'), "the tab's output stays out of the coach's screen");
+  await until('the tab list is broadcast', () => tabList.some((t) => t.id === tab.id && t.live));
+});
+
+test('typing reaches the tab; a new window gets its screen back; Enter after it ends opens the same chat with --resume', async () => {
+  const [tab] = tabList;
+  const sessionId = tabArgs(tab.id)[1];
+  ws.send(JSON.stringify({ t: 'input', tab: tab.id, d: 'hide the parked problems' }));
+  await sleep(100);
+  ws.send(JSON.stringify({ t: 'input', tab: tab.id, d: '\r' }));
+  await until('the tab got the line', () => tabScreen[tab.id].includes('DONE: hide the parked problems'));
+  assert.ok(!screen.includes('hide the parked problems'), 'nothing typed into a tab reaches the coach');
+
+  const replay = await new Promise<string>((resolve) => {
+    let got = '';
+    const s = new WebSocket(`ws://127.0.0.1:${PORT}/ws`, { headers: { cookie, origin: BASE } });
+    s.on('open', () => s.send(JSON.stringify({ t: 'attach', tab: tab.id })));
+    s.on('message', (m) => {
+      const msg = JSON.parse(m.toString());
+      if (msg.tab === tab.id && msg.t === 'term') got += msg.d;
+      if (got.includes('DONE: hide the parked problems')) { s.close(); resolve(got); }
+    });
+  });
+  assert.ok(replay.includes(`CWD=${path.dirname(APP_DIR)}`));
+
+  // Claude Code writes the chat once it has a message: then the tab opens it again rather than starting a new one
+  const dir = path.join(CONFIG_DIR, 'projects', fs.realpathSync(path.dirname(APP_DIR)).replace(/[^a-zA-Z0-9]/g, '-'));
+  fs.mkdirSync(dir, { recursive: true });
+  fs.writeFileSync(path.join(dir, `${sessionId}.jsonl`), '{}\n');
+  ws.send(JSON.stringify({ t: 'input', tab: tab.id, d: '\x03' })); // the stub quits on Ctrl+C
+  await until('the tab shows it ended', () => tabScreen[tab.id].includes('Claude Code ended') && tabList.some((t) => t.id === tab.id && !t.live));
+  ws.send(JSON.stringify({ t: 'input', tab: tab.id, d: '\r' }));
+  await until('the same chat again', () => JSON.stringify(tabArgs(tab.id)) === JSON.stringify(['--resume', sessionId]) || tabScreen[tab.id].includes(`"--resume","${sessionId}"`));
+  await until('live again', () => tabList.some((t) => t.id === tab.id && t.live));
+});
+
+test('at most three Claude tabs; closing one ends its process and frees its title; boot lists them', async () => {
+  const b = await post('/api/tabs', { cols: 90, rows: 20 });
+  const c = await post('/api/tabs', { cols: 90, rows: 20 });
+  assert.deepEqual([b.title, c.title], ['Claude 2', 'Claude 3']);
+  const full = await fetch(`${BASE}/api/tabs`, { method: 'POST', headers: { cookie, origin: BASE, 'content-type': 'application/json' }, body: '{}' });
+  assert.equal(full.status, 409);
+  await until('tab 2 starts', () => (tabScreen[b.id] ?? '').includes('STUB READY'));
+  const sessionId = tabArgs(b.id)[1];
+  assert.ok(running(sessionId));
+  await post(`/api/tabs/${b.id}/close`);
+  await until('tab 2 is gone from the list', () => !tabList.some((t) => t.id === b.id));
+  await until('its process has ended', () => !running(sessionId));
+  assert.equal((await post('/api/tabs', { cols: 90, rows: 20 })).title, 'Claude 2');
+  const boot = await (await fetch(`${BASE}/api/boot`, { headers: { cookie, origin: BASE } })).json();
+  assert.deepEqual(boot.tabs.map((t: any) => t.title).sort(), ['Claude 1', 'Claude 2', 'Claude 3']);
+});
+
+test('the tab handover a restarting server passes on keeps only well-formed tabs, at most three', () => {
+  const ok = { id: 't4', title: 'Claude 1', sessionId: '0f70e0b7-50c8-4aa4-b407-87e5e685ff63', size: { cols: 90, rows: 20 } };
+  assert.deepEqual(parseHandover(JSON.stringify([ok])), [ok]);
+  assert.deepEqual(parseHandover(JSON.stringify([{ ...ok, size: { cols: 9000, rows: 20 } }]))[0].size, { cols: 500, rows: 20 });
+  for (const bad of [{ ...ok, id: '../x' }, { ...ok, sessionId: 'x; rm -rf ~' }, { ...ok, size: { cols: 0, rows: 1 } }, { ...ok, title: 5 }, null]) {
+    assert.deepEqual(parseHandover(JSON.stringify([bad])), [], JSON.stringify(bad));
+  }
+  assert.equal(parseHandover(JSON.stringify([ok, ok, ok, ok])).length, 3);
+  assert.deepEqual(parseHandover('not json'), []);
+  assert.deepEqual(parseHandover(undefined), []);
 });

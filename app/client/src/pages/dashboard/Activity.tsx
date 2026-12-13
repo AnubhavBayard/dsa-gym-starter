@@ -1,21 +1,51 @@
 // The activity calendar and "work on next".
 import { useState } from 'react';
-import { Chip, HoverCard, topicName } from '../../ui';
-import { Bug, Sprout, Target } from '../../ui/icons';
-import { addDays, COUNT_STEPS, cBin, dm, Legend, mBin, monthLabels, plural, type Stats, WD } from './heat';
+import { api } from '../../api';
+import { Chip, dayTime, HoverCard, IconButton, PlatformIcon, toast, ToggleChip, topicName, Verdict } from '../../ui';
+import { Bug, Check, CircleAlert, RefreshCw, Sprout, Target } from '../../ui/icons';
+import { isStringList, useStored } from '../../util';
+import { addDays, COUNT_STEPS, cBin, dm, Legend, localDay, mBin, monthLabels, plural, type Stats, WD } from './heat';
 
 const WEEKS = 52; // drawn in full: 26 shown, 40 when the panel has the whole row (view 1000px or less), 52 from a 1400px view (dashboard.css)
 
 export function Activity({ stats, today, monday }: { stats: Stats; today: string; monday: string }) {
   const [mode, setMode] = useState<'days' | 'accepted'>('days');
-  const { days, accepted } = stats.calendar;
-  const series = stats.calendar[mode];
+  // One calendar for the gym and every linked platform (shared/outside.ts); a chip takes a source out of it.
+  // `?? []`: after an update the new page can meet the old server for a moment.
+  const outside = stats.calendar.outside ?? [];
+  const sources = [{ id: 'gym', name: 'Gym', days: stats.calendar.days, accepted: stats.calendar.accepted, acceptedFrom: null as string | null }, ...outside];
+  const [hidden, setHidden] = useStored<string[]>('dash.srcOff', [], isStringList);
+  const shown = outside.length ? sources.filter((s) => !hidden.includes(s.id)) : sources; // no chips: nothing can be hidden
+  const sum = (k: 'days' | 'accepted') => {
+    const t: Record<string, number> = {};
+    for (const s of shown) for (const [d, n] of Object.entries(s[k])) t[d] = (t[d] ?? 0) + n;
+    return t;
+  };
+  const days = sum('days'), accepted = sum('accepted'), series = mode === 'days' ? days : accepted;
+  // A platform shows the verdicts of only its newest submissions: before its `acceptedFrom`, the accepted of a day it
+  // had submissions on are "at least" what is listed, and "not known" when none is. Never drawn or counted as a plain 0.
+  const partial = (s: (typeof sources)[number], day: string) => !!s.acceptedFrom && day < s.acceptedFrom && s.days[day] > 0;
+  const open = new Set(shown.flatMap((s) => Object.keys(s.days).filter((d) => d <= today && partial(s, d))));
+  const bad = outside.filter((o) => o.error);
+  const synced = outside.flatMap((o) => (o.at ? [o.at] : [])).sort((a, b) => Date.parse(a) - Date.parse(b)).pop(); // the newest read that worked
+  const [syncing, setSyncing] = useState(false);
+  const sync = () => {
+    setSyncing(true);
+    api<{ id: string; error: string | null }[]>('POST', 'outside/sync').then(
+      (r) => { // the new days come with the server's `changed` message; only a failure needs a word here
+        const failed = outside.filter((o) => r.find((x) => x.id === o.id)?.error).map((o) => o.name);
+        if (failed.length) toast({ tone: 'error', message: `Could not read ${failed.join(', ')}. The days from the last sync stay.` });
+      },
+      (e) => toast({ tone: 'error', message: `Could not sync: ${e.message}` }),
+    ).finally(() => setSyncing(false));
+  };
   const start = addDays(monday, -(WEEKS - 1) * 7);
   const weeks = Array.from({ length: WEEKS }, (_, w) => Array.from({ length: 7 }, (_, d) => addDays(start, w * 7 + d)));
   const m52 = monthLabels(weeks.map((w) => w[0])), m26 = monthLabels(weeks.slice(26).map((w) => w[0]));
   const win = (n: number) => {
-    const from = weeks[WEEKS - n][0], inside = Object.entries(series).filter(([d]) => d >= from);
-    return `${inside.reduce((a, [, c]) => a + c, 0)} ${mode === 'days' ? 'submissions' : 'accepted'} · ${plural(inside.length, 'day')} · ${n} weeks`;
+    const from = weeks[WEEKS - n][0], inside = Object.entries(series).filter(([d]) => d >= from && d <= today);
+    const plus = mode === 'accepted' && [...open].some((d) => d >= from) ? '+' : ''; // "at least"
+    return `${inside.reduce((a, [, c]) => a + c, 0)}${plus} ${mode === 'days' ? 'submissions' : 'accepted'} · ${inside.length}${plus} day${inside.length === 1 && !plus ? '' : 's'} · ${n} weeks`;
   };
   // one tab stop with arrow keys (chronological), instead of a stop on every day in weekday-major DOM order
   const latest = Object.keys(days).filter((d) => d <= today).sort().pop();
@@ -29,19 +59,47 @@ export function Activity({ stats, today, monday }: { stats: Stats; today: string
   };
   const card = (day: string) => {
     const n = days[day] ?? 0, ac = accepted[day] ?? 0, d = (new Date(day + 'T12:00:00Z').getUTCDay() + 6) % 7;
-    return <>{WD[d]} {dm(day)} · {plural(n, 'submission')} · {ac} accepted</>;
+    const split = outside.length ? shown.filter((s) => s[mode][day] || (mode === 'accepted' && partial(s, day))) : [];
+    return <>{WD[d]} {dm(day)} · {plural(n, 'submission')} · {!open.has(day) ? `${ac} accepted` : ac ? `${ac}+ accepted` : 'accepted not known'}{split.length > 0 && (
+      <span className="cal-split">{split.map((s) => {
+        const v = s[mode][day] ?? 0, least = mode === 'accepted' && partial(s, day);
+        return <span key={s.id}><i className={`cell cell-mini ${least && !v ? 'h0 is-unknown' : cBin(v)}`}>{least ? (v ? `${v}+` : '') : v}</i>{s.name}</span>;
+      })}</span>
+    )}</>;
   };
   return (
     <section className="activity panel" aria-label="Activity calendar" data-mode={mode}>
       <header className="panel-head">
         <h2 className="panel-title">Activity</h2>
-        <span className="panel-sub num"><span className="only-26">{win(26)}</span><span className="only-40">{win(40)}</span><span className="only-52">{win(52)}</span></span>
+        <span className="panel-sub num" data-tip={mode === 'accepted' && open.size ? 'A + means at least: a platform shows the verdicts of only its newest submissions' : undefined}><span className="only-26">{win(26)}</span><span className="only-40">{win(40)}</span><span className="only-52">{win(52)}</span></span>
         <span className="space" />
         <div className="seg seg-sm" role="group" aria-label="Colour the grid by" data-tip="Colour the grid by all submissions or by accepted ones">
           <button type="button" className={mode === 'days' ? 'is-on' : ''} aria-pressed={mode === 'days'} onClick={() => setMode('days')}>Submissions</button>
           <button type="button" className={mode === 'accepted' ? 'is-on' : ''} aria-pressed={mode === 'accepted'} onClick={() => setMode('accepted')}>Accepted</button>
         </div>
       </header>
+      {outside.length > 0 && (
+        <div className="cal-src" role="group" aria-label="What the calendar counts">
+          {sources.map((s) => {
+            const o = outside.find((x) => x.id === s.id);
+            const tip = !o ? 'Problems of this app' : [
+              `${o.name} · ${o.handle}`,
+              o.error ? `Could not be read: ${o.error}` : null,
+              o.error ? (o.at ? `Showing the days read ${dayTime(o.at)}` : 'Nothing read yet') : null,
+              o.note,
+              o.acceptedFrom ? (o.acceptedFrom > today ? 'Accepted is not complete for any day yet.' : `Accepted is complete from ${dm(o.acceptedFrom)}.`) : null,
+            ].filter(Boolean).join('\n');
+            return (
+              <ToggleChip key={s.id} pressed={!hidden.includes(s.id)} icon={Check} data-src={s.id} data-tip={tip}
+                onChange={(on) => setHidden((h) => (on ? h.filter((x) => x !== s.id) : [...h, s.id]))}><PlatformIcon id={s.id} />{s.name}{o?.error && <><CircleAlert className="src-bad" aria-hidden="true" /><span className="sr-only"> (not read)</span></>}</ToggleChip>
+            );
+          })}
+          <span className="stamp num" data-tip="The platforms are read when the app starts and every 30 minutes">
+            {bad.length > 0 && <Verdict v="active" data-tip={`${bad.map((o) => `${o.name}: ${o.error}`).join('\n')}\nThe days read before stay.`}>{bad.length === 1 ? bad[0].name : bad.length} not read</Verdict>}
+            {synced ? `synced ${localDay(synced) === today ? dayTime(synced).slice(-5) : dayTime(synced)}` : 'not synced yet'}</span>
+          <IconButton icon={RefreshCw} size="sm" label="Sync the platforms now" data-action="sync" disabled={syncing} onClick={sync} />
+        </div>
+      )}
       <HoverCard render={(k) => (k > today ? null : card(k))}>
         <div className="cal" onKeyDown={move}>
           <div className="cal-months"><span />{weeks.map((_, i) => (i < 26
@@ -54,16 +112,21 @@ export function Activity({ stats, today, monday }: { stats: Stats; today: string
               {weeks.map((w, wi) => {
                 const day = w[di], old = wi < 12 ? ' wk-old' : wi < 26 ? ' wk-old wk-mid' : '';
                 if (day > today) return <i key={wi} className={`cell is-future${old}`} />;
-                const n = series[day] ?? 0;
-                return <i key={wi} className={`cell ${cBin(n)}${day === today ? ' is-today' : ''}${old}`} data-card={day} data-day={day} data-n={n}
-                  role="img" aria-label={`${d} ${dm(day)}: ${plural(n, mode === 'days' ? 'submission' : 'accepted submission')}`}
+                const n = series[day] ?? 0, least = mode === 'accepted' && open.has(day);
+                return <i key={wi} className={`cell ${least && !n ? 'h0 is-unknown' : cBin(n)}${day === today ? ' is-today' : ''}${old}`} data-card={day} data-day={day} data-n={n} data-least={least || undefined}
+                  role="img" aria-label={`${d} ${dm(day)}: ${least ? (n ? `at least ${n} accepted` : 'accepted not known') : plural(n, mode === 'days' ? 'submission' : 'accepted submission')}`}
                   tabIndex={day === tabDay ? 0 : -1} onFocus={() => setStop(day)} />;
               })}
             </div>
           ))}
         </div>
       </HoverCard>
-      <div className="cal-foot"><Legend pre="0" steps={COUNT_STEPS} post="a day" /></div>
+      <div className="cal-foot">
+        {mode === 'accepted' && [26, 40, 52].map((n) => [...open].some((d) => d >= weeks[WEEKS - n][0] && !accepted[d]) && (
+          <span key={n} className={`only-${n}`}><span className="legend" data-legend="unknown"><i className="cell h0 is-unknown" />not known</span></span>
+        ))}
+        <Legend pre="0" steps={COUNT_STEPS} post="a day" />
+      </div>
     </section>
   );
 }

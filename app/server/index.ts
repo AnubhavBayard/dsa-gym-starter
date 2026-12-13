@@ -14,10 +14,18 @@ import {
 import { buildId } from '../shared/build';
 import { JudgeResult } from '../shared/judge';
 import { parseLearnings } from '../shared/learnings';
-import { NoteConflict, checkDoc, parseNotes, deleteNotes, listNoteTopics, readNotes, writeNotes, addQuestion, readAllNotes } from '../shared/notes';
+import { loadContests, syncContests } from '../shared/contests';
+import { syncOutside } from '../shared/outside';
+import { startUpdateChecks, updateBusy, updateRoutes } from '../shared/updates';
+import { NoteConflict, checkDoc, parseNotes, deleteNotes, listNoteTopics, readNotes, writeNotes, addQuestion, readAllNotes, NOTE_IMAGE_MAX, noteImageFile, saveNoteImage } from '../shared/notes';
+import { ADVICE_LOCK_MS, adviceStamp, listAdvice } from '../shared/advice';
+import { listVisuals, visualsStamp } from '../shared/visuals';
 import { loadStats } from '../shared/stats';
+import { checkSetup, firstSessionText, markSetupIfUsed, saveSetup, setupInfo } from '../shared/setup';
+import { coachEnv } from './coach';
+import { MAX_TABS, parseHandover, type TabsApi } from './tabs';
 import {
-  APP_DIR, GYM_DIR, P, listProblems, listTests, loadConfig, loadEvents, loadMeta, loadState,
+  APP_DIR, GYM_DIR, P, localDay, listProblems, listTests, loadConfig, loadEvents, loadMeta, loadState,
   loadSubmissions, loadTaxonomy, readCode, readJson, writeJson,
 } from '../shared/store';
 
@@ -30,6 +38,7 @@ const handedToken = /^[a-f0-9]{48}$/.test(process.env.GYM_TOKEN || '') ? process
 delete process.env.GYM_TOKEN;
 const TOKEN = handedToken ?? crypto.randomBytes(24).toString('hex');
 const BUILD = buildId(); // the build this process runs
+const NO_SYNC = process.env.GYM_NO_SYNC === '1'; // tests: this server never calls an outside platform
 let staleCheck = { at: 0, stale: false };
 /** True once the app on disk is a different build from the one this process loaded. */
 function isStale(): boolean {
@@ -69,6 +78,8 @@ const MIME: Record<string, string> = {
   '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.css': 'text/css', '.json': 'application/json',
   '.svg': 'image/svg+xml', '.png': 'image/png', '.ttf': 'font/ttf', '.woff2': 'font/woff2', '.map': 'application/json',
 };
+
+const IMAGE_MIME: Record<string, string> = { '.png': 'image/png', '.jpg': 'image/jpeg', '.gif': 'image/gif', '.webp': 'image/webp' };
 
 function readBody(req: http.IncomingMessage): Promise<any> {
   return new Promise((resolve, reject) => {
@@ -124,7 +135,7 @@ function publicResult(r: JudgeResult) {
     sanitizer: r.sanitizer,
     tests: r.tests.map((t) =>
       t.sample
-        ? { name: t.name, sample: true, status: t.status, timeMs: t.timeMs, detail: t.detail, got: t.got, stderr: t.stderr }
+        ? { name: t.name, sample: true, status: t.status, timeMs: t.timeMs, detail: t.detail, got: t.got, stderr: t.stderr, prints: t.prints }
         : { name: `hidden ${++hidden}`, sample: false, status: t.status, timeMs: t.timeMs, detail: t.detail },
     ),
   };
@@ -169,7 +180,9 @@ function boot() {
     state: loadState(),
     taxonomy: loadTaxonomy(),
     settings: { coachReviews: loadConfig().coachReviews, scoring: loadConfig().scoring },
+    setupDone: loadConfig().setupDone, // false: the window shows the first-run screen (client/src/shell/Setup.tsx)
     coach: coach.status(),
+    tabs: tabs.list(),
     build: BUILD,
     stale: isStale(), // the window offers a restart
   };
@@ -195,6 +208,18 @@ let coach: CoachApi = {
   onCoachStateFile() {},
   stop() {},
 };
+// Claude tabs beside the coach (server/tabs.ts). Taken out of the environment at once, as the token is.
+const handedTabs = parseHandover(process.env.GYM_TABS);
+delete process.env.GYM_TABS;
+let tabs: TabsApi = {
+  list: () => [],
+  open: () => { throw new HttpError(503, 'Claude tabs need the embedded terminal'); },
+  close() {},
+  onClientMessage() {},
+  allIdle: async () => true,
+  handover: () => handedTabs, // never started: pass them on untouched
+  stop() {},
+};
 
 // ---- API -------------------------------------------------------------------
 
@@ -218,13 +243,13 @@ const routes: [string, RegExp, Handler][] = [
     readyMeta(m[1]);
     const custom = typeof body.customInput === 'string' ? body.customInput.slice(0, 1024 * 1024) : undefined;
     const r = await runSamples(m[1], requireCode(body), custom);
-    return { ...publicResult(r), inputs: r.inputs, custom: r.custom };
+    return { ...publicResult(r), inputs: r.inputs, custom: r.custom, notice: r.notice };
   }],
   ['POST', /^\/api\/submit\/([^/]+)$/, async (m, body) => {
     readyMeta(m[1]);
     const { submission, result } = await submit(m[1], requireCode(body));
     if (loadConfig().coachReviews) coach.request('review', `/gym-review ${submission.n}`);
-    return { ...publicResult(result), n: submission.n };
+    return { ...publicResult(result), n: submission.n, inputs: result.inputs, lc: result.lc && { runtime: result.lc.runtime, runtimePercentile: result.lc.runtimePercentile } };
   }],
   ['GET', /^\/api\/submission\/(\d+)$/, (m) => {
     const s = findSubmission(Number(m[1]));
@@ -249,10 +274,23 @@ const routes: [string, RegExp, Handler][] = [
     return readApproach(m[1]);
   }],
   ['GET', /^\/api\/stats$/, () => loadStats()],
+  ...updateRoutes, // a newer release: GET the state, POST install (shared/updates.ts)
+  // Reads the outside platforms now (the timer in main() does it every 30 minutes). The page hears of new days through `changed`.
+  ['GET', /^\/api\/contests$/, () => loadContests()],
+  ['POST', /^\/api\/contests\/sync$/, async () => {
+    if (NO_SYNC) throw new HttpError(503, 'syncing is switched off (GYM_NO_SYNC)');
+    return syncContests();
+  }],
+  ['POST', /^\/api\/outside\/sync$/, async () => {
+    if (NO_SYNC) throw new HttpError(503, 'syncing is switched off (GYM_NO_SYNC)');
+    return Object.entries(await syncOutside()).map(([id, p]) => ({ id, at: p.at, error: p.error }));
+  }],
   ['GET', /^\/api\/learnings$/, () => {
     const markdown = fs.existsSync(P.learnings()) ? fs.readFileSync(P.learnings(), 'utf8') : '';
     return { markdown, doc: parseNotes(markdown), parsed: parseLearnings(markdown) };
   }],
+  ['GET', /^\/api\/advice$/, () => ({ cards: listAdvice(), lockMs: ADVICE_LOCK_MS })],
+  ['GET', /^\/api\/visuals$/, () => ({ cards: listVisuals() })],
   ['GET', /^\/api\/notes$/, () => ({ topics: listNoteTopics(), notes: readAllNotes() })],
   ['POST', /^\/api\/notes\/([^/]+)\/question$/, (m, body) => {
     const meta = readyMeta(String(body.problem)); // 404 for a problem that does not exist
@@ -283,6 +321,27 @@ const routes: [string, RegExp, Handler][] = [
     writeJson(P.config(), { ...readJson<object>(P.config(), {}), coachReviews: body.coachReviews });
     return { coachReviews: body.coachReviews };
   }],
+  // The first-run screen and the Settings dialog: name, platform handles, agent. Saving the first time starts the agent.
+  ['GET', /^\/api\/setup$/, () => setupInfo(coachEnv().PATH)],
+  ['POST', /^\/api\/setup$/, (_m, body) => {
+    const before = loadConfig();
+    let answers;
+    try {
+      answers = checkSetup(body, coachEnv().PATH);
+    } catch (e: any) {
+      throw new HttpError(400, e.message);
+    }
+    saveSetup(answers);
+    const changed = answers.agent !== before.agent || answers.agentCommand !== before.agentCommand;
+    if (!before.setupDone) {
+      // the first message below is the greeting: the daily one would only repeat it
+      writeJson(P.data('app.json'), { ...readJson<object>(P.data('app.json'), {}), lastGreetDay: localDay(new Date()) });
+      coach.restart(false);
+      coach.request('setup', firstSessionText(answers.name));
+    } else if (changed) coach.restart(false); // another agent: its own fresh chat
+    if (!NO_SYNC) void syncOutside().catch((e) => console.error(`outside sync failed: ${e.message}`));
+    return setupInfo(coachEnv().PATH);
+  }],
   // After an update: start the new build in this one's place. Same port, same token, so the window reloads.
   ['POST', /^\/api\/restart$/, () => {
     setTimeout(restart, 150); // after this answer has gone out
@@ -297,12 +356,27 @@ const routes: [string, RegExp, Handler][] = [
       throw new HttpError(400, 'bad url');
     }
     if (url.protocol !== 'http:' && url.protocol !== 'https:') throw new HttpError(400, 'only http and https links can be opened');
-    spawn('xdg-open', [url.href], { detached: true, stdio: 'ignore' }).on('error', () => {}).unref();
+    // a server under test opens nothing: a check that clicked a link once put a page in his real browser
+    if (!NO_SYNC) spawn('xdg-open', [url.href], { detached: true, stdio: 'ignore' }).on('error', () => {}).unref();
     return { ok: true };
   }],
-  ['POST', /^\/api\/coach\/(hint|review|new|teach|focus|restart|resume|external)$/, (m, body) => {
+  ['POST', /^\/api\/tabs$/, (_m, body) => {
+    const tab = tabs.open(body);
+    if (!tab) throw new HttpError(409, `at most ${MAX_TABS} Claude tabs at once`);
+    return tab;
+  }],
+  ['POST', /^\/api\/tabs\/(t\d+)\/close$/, (m) => {
+    tabs.close(m[1]);
+    return { ok: true };
+  }],
+  ['POST', /^\/api\/coach\/(hint|review|new|teach|focus|ask|restart|resume|external)$/, (m, body) => {
     const kind = m[1];
-    if (kind === 'external') {
+    if (kind === 'ask') {
+      // a question from a drawing's button (Ask, or a Quiz he got wrong), typed into the coach's terminal as his own line
+      const text = String(body.text ?? '').replace(/[\x00-\x1f\x7f]+/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 600);
+      if (!text) throw new HttpError(400, 'text is required');
+      coach.request('ask', text);
+    } else if (kind === 'external') {
       // eslint-disable-next-line @typescript-eslint/no-require-imports
       require('./coach').openExternalTerminal();
     } else if (kind === 'restart' || kind === 'resume') coach.restart(kind === 'resume');
@@ -325,12 +399,38 @@ const routes: [string, RegExp, Handler][] = [
   }],
 ];
 
+/** The bytes of a request, for an image: the JSON routes stop at 2 MiB of text. */
+function readBytes(req: http.IncomingMessage, max: number): Promise<Buffer> {
+  return new Promise((resolve, reject) => {
+    const chunks: Buffer[] = [];
+    let size = 0;
+    req.on('data', (d: Buffer) => {
+      size += d.length;
+      if (size > max) { reject(new HttpError(413, 'The image is over 8 MB.')); req.destroy(); } else chunks.push(d);
+    });
+    req.on('end', () => resolve(Buffer.concat(chunks)));
+    req.on('error', reject);
+  });
+}
+
 async function handleApi(req: http.IncomingMessage, res: http.ServerResponse, pathname: string) {
   const send = (status: number, value: unknown) => {
     res.writeHead(status, { 'content-type': 'application/json', 'cache-control': 'no-store' });
     res.end(JSON.stringify(value));
   };
   try {
+    // images of the notes: bytes in (POST), bytes out (GET /api/notes-img/<name>); a name is its content's hash, so it never changes
+    const img = /^\/api\/notes-img(?:\/([^/]+))?$/.exec(pathname);
+    if (img && req.method === 'POST' && !img[1]) {
+      lastActivity = Date.now();
+      return send(200, { name: saveNoteImage(await readBytes(req, NOTE_IMAGE_MAX)) });
+    }
+    if (img && req.method === 'GET' && img[1]) {
+      const file = noteImageFile(img[1]);
+      if (!file || !fs.existsSync(file)) return send(404, { error: 'no such image' });
+      res.writeHead(200, { 'content-type': IMAGE_MIME[path.extname(file)], 'cache-control': 'max-age=31536000, immutable', 'x-content-type-options': 'nosniff' });
+      return void fs.createReadStream(file).pipe(res);
+    }
     for (const [method, re, handler] of routes) {
       const m = re.exec(pathname);
       if (!m || method !== req.method) continue;
@@ -416,7 +516,8 @@ server.on('upgrade', (req, socket, head) => {
       try {
         const msg = JSON.parse(data.toString());
         if (msg?.t === 'input') lastActivity = Date.now();
-        coach.onClientMessage(ws, msg);
+        if (typeof msg?.tab === 'string') tabs.onClientMessage(ws, msg);
+        else coach.onClientMessage(ws, msg);
       } catch {
         /* ignore malformed messages */
       }
@@ -428,7 +529,7 @@ server.on('upgrade', (req, socket, head) => {
   });
 });
 
-// When started from the launcher, the server goes when the last window closes (decided 2026-11-21:
+// When started from the launcher, the server goes when the last window closes (owner, 2026-11-21:
 // closing the app must stop it, so the next open always starts the current build). The few seconds
 // are for a page reload, which closes the socket and opens it again.
 let idleTimer: NodeJS.Timeout | null = null;
@@ -465,8 +566,10 @@ function watchGym() {
     return {
       learnings: stamp(P.learnings()),
       notes: listNoteTopics().map((t) => `${t}=${stamp(path.join(P.notes(), `${t}.md`))}`).join('|'),
+      advice: adviceStamp(),
+      visuals: visualsStamp(),
       coach: stamp(P.data('coach.json')),
-      data: ['events.jsonl', 'submissions.jsonl', 'mistakes.jsonl', 'taxonomy.json'].map((f) => stamp(P.data(f))).join('|'),
+      data: ['events.jsonl', 'submissions.jsonl', 'mistakes.jsonl', 'taxonomy.json', 'outside.json', 'contests.json'].map((f) => stamp(P.data(f))).join('|'),
       problems: ids.map((id) => `${id}=${stamp(path.join(P.problems(), id, 'meta.json'))}`).join('|'),
     };
   };
@@ -478,6 +581,9 @@ function watchGym() {
     last = now;
     if (!what.length) return;
     if (what.includes('coach')) coach.onCoachStateFile();
+    if (what.includes('advice')) { // starts a new card's lock clock now, not when the page next asks
+      try { listAdvice(); } catch { /* a bad data line: GET /api/advice reports it; this timer must never throw */ }
+    }
     if (what.includes('problems')) {
       const list = listProblems().filter((m) => m.status === 'ready');
       for (const m of list) if (!ready.has(m.id)) broadcast({ t: 'new-problem', id: m.id, title: m.title, topic: m.topics[0], level: m.level });
@@ -492,6 +598,7 @@ function watchGym() {
 
 function shutdown() {
   coach.stop();
+  tabs.stop();
   try {
     fs.rmSync(P.data('.token'), { force: true });
   } catch {
@@ -500,39 +607,51 @@ function shutdown() {
   process.exit(0);
 }
 
-/** Replaces this process with a fresh one from the build on disk. The coach comes back with --continue. */
+/** Replaces this process with a fresh one from the build on disk. The coach comes back with --continue, each Claude tab
+ *  with --resume. */
 function restart() {
+  const handover = JSON.stringify(tabs.handover());
   coach.stop();
-  spawn(process.execPath, process.argv.slice(1), { cwd: process.cwd(), detached: true, stdio: 'inherit', env: { ...process.env, GYM_TOKEN: TOKEN } }).unref();
+  tabs.stop();
+  spawn(process.execPath, process.argv.slice(1), { cwd: process.cwd(), detached: true, stdio: 'inherit', env: { ...process.env, GYM_TOKEN: TOKEN, GYM_TABS: handover } }).unref();
   process.exit(0); // frees the port; the new process retries until it can listen
 }
 
 /**
- * The app was rebuilt while this server runs: move to the new build without being asked (decided
+ * The app was rebuilt while this server runs: move to the new build without being asked (owner,
  * 2026-11-21). Waits until the build has been the same for three checks (a build writes many files),
- * the coach is idle, no Run or Submit is being answered, and he has not typed or changed anything for
- * 45 seconds. The window reloads itself when it
+ * the coach and every Claude tab are idle (a tab builds the app mid-task: never cut it off), no Run or Submit is being
+ * answered, and he has not typed or changed anything for 45 seconds. The window reloads itself when it
  * reconnects to a different build (client/src/api.ts).
  */
 function watchForUpdate() {
   let seen = '';
   let times = 0;
+  let asking = false; // a tab-state check is running
   setInterval(() => {
     const now = buildId();
     if (now === BUILD) return void (times = 0);
     times = now === seen ? times + 1 : 1;
     seen = now;
-    const c = coach.status();
-    const quiet = Date.now() - lastActivity > (Number(process.env.GYM_UPDATE_QUIET_MS) || 45000); // not while he is typing
-    if (times >= 3 && !c.busy && !c.pending?.length && inFlight === 0 && quiet) {
+    const ready = () => {
+      const c = coach.status();
+      const quiet = Date.now() - lastActivity > (Number(process.env.GYM_UPDATE_QUIET_MS) || 45000); // not while he is typing
+      return !c.busy && !c.pending?.length && inFlight === 0 && quiet && !updateBusy();
+    };
+    if (times < 3 || asking || !ready()) return;
+    asking = true;
+    void tabs.allIdle().then((idle) => {
+      asking = false;
+      if (!idle || !ready()) return; // checked again: the tab check takes a moment
       console.log(`DSA Gym was updated (build ${BUILD} -> ${now}): restarting`);
       restart();
-    }
+    });
   }, Number(process.env.GYM_UPDATE_CHECK_MS) || 5000).unref();
 }
 
 async function main() {
   initGym();
+  if (markSetupIfUsed()) console.log('gym/ was in use already: marked as set up');
   const backup = backupCommit(); // one local commit of gym/ per start; never pushed
   if (backup) console.log(`gym/ backup commit: ${backup}`);
   let tries = 0;
@@ -549,6 +668,8 @@ async function main() {
       try {
         // eslint-disable-next-line @typescript-eslint/no-require-imports
         coach = require('./coach').startCoach({ port: PORT, broadcast });
+        // eslint-disable-next-line @typescript-eslint/no-require-imports
+        tabs = require('./tabs').startTabs({ broadcast, handover: handedTabs });
       } catch (e: any) {
         console.error(`coach pane unavailable: ${e.message}`);
         coach.status = () => ({ available: false, busy: false, reason: e.message });
@@ -556,7 +677,17 @@ async function main() {
     }
     watchGym();
     watchForUpdate();
+    startUpdateChecks(); // a newer GitHub release: at start and every 6 hours
     scheduleIdleExit();
+    if (!NO_SYNC) {
+      // his practice on other platforms: read at start and every 30 minutes; a failure is kept in the file, for the page to show
+      const sync = () => {
+        void syncOutside().catch((e) => console.error(`outside sync failed: ${e.message}`));
+        void syncContests().catch((e) => console.error(`contest sync failed: ${e.message}`));
+      };
+      setTimeout(sync, 3000).unref();
+      setInterval(sync, 30 * 60 * 1000).unref();
+    }
     // first start: seed problems ship as drafts and are built here (the watcher announces them)
     buildSeedProblems().catch((e) => console.error(`building seed problems failed: ${e.message}`));
   });

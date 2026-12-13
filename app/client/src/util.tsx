@@ -105,3 +105,5 @@ export const VERDICT_TEXT: Record<string, string> = {
 
 /** Guard for a stored `string | null` (see useStored). */
 export const isStringOrNull = (v: unknown) => v === null || typeof v === 'string';
+/** Guard for a stored list of strings. */
+export const isStringList = (v: unknown) => Array.isArray(v) && v.every((x) => typeof x === 'string');

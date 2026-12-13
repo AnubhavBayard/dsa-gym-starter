@@ -28,6 +28,9 @@ export const resetLayout = () => {
   dispatchEvent(new Event(RESET));
 };
 
+/** Which side of the main view the dock is on (owner, 2026-12-10: "notes section to the right ... the claude window readjusts"). */
+export type Side = 'left' | 'right';
+export const isSide = (v: unknown) => v === 'left' || v === 'right';
 export const DOCK = { key: 'gym.dockW', min: 360 }; // min = --dock-min in tokens.css; no stored width = the design's --dock-w
 const px = (name: string) => parseFloat(getComputedStyle(document.documentElement).getPropertyValue(name)) || 0;
 /** The widest the dock may be in a window this wide: the main view keeps --main-min beside the rail.
@@ -36,9 +39,10 @@ export const dockMax = () => Math.max(DOCK.min, innerWidth - px('--rail-w') - px
 export const isSize = (v: unknown) => v === null || (typeof v === 'number' && Number.isFinite(v));
 /** Where the dock's divider is (client x) decides the layout: past half of the main view's floor the main view closes
  *  and the coach has the window; past half of the dock's own floor the dock collapses to its rail; else a width. */
-export function dockAt(x: number): 'full' | 'collapsed' | number {
-  if (x - px('--rail-w') < px('--main-min') / 2) return 'full';
-  if (innerWidth - x < DOCK.min / 2) return 'collapsed';
-  return clamp(Math.round(innerWidth - x), DOCK.min, dockMax());
+export function dockAt(x: number, side: Side = 'right'): 'full' | 'collapsed' | number {
+  const w = side === 'right' ? innerWidth - x : x - px('--rail-w'); // the dock's width with its divider at x
+  if (innerWidth - px('--rail-w') - w < px('--main-min') / 2) return 'full';
+  if (w < DOCK.min / 2) return 'collapsed';
+  return clamp(Math.round(w), DOCK.min, dockMax());
 }
 export const clamp = (v: number, lo: number, hi: number) => Math.max(lo, Math.min(hi, v));

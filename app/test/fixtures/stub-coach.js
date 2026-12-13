@@ -1,10 +1,14 @@
 #!/usr/bin/env node
 // Stands in for `claude` in tests. Emulates the hooks: SessionStart -> gym coach-idle,
-// each submitted line -> gym context (UserPromptSubmit), then gym coach-idle (Stop).
+// each submitted line -> gym context (UserPromptSubmit), then gym coach-idle (Stop). Each gets its JSON on the
+// standard input, with the fields the chat log reads (measured on Claude Code 2.1.337).
 const { execFileSync } = require('child_process');
-const gym = (...a) => {
+// Started as a Claude tab (server/tabs.ts passes --session-id or --resume): his own Claude Code has no gym hooks.
+const asTab = process.argv.includes('--session-id') || process.argv.includes('--resume');
+const gym = (input, ...a) => {
+  if (asTab) return '';
   try {
-    return execFileSync('gym', a, { encoding: 'utf8' });
+    return execFileSync('gym', a, { encoding: 'utf8', input: JSON.stringify(input) });
   } catch (e) {
     return `GYM-ERROR ${e.message}`;
   }
@@ -17,7 +21,7 @@ say(`TERM=${process.env.TERM} COLORTERM=${process.env.COLORTERM} PATH0=${process
 say(`SIZE=${process.stdout.columns}x${process.stdout.rows}`);
 process.stdout.on('resize', () => say(`SIZE=${process.stdout.columns}x${process.stdout.rows}`));
 setTimeout(() => {
-  gym('coach-idle');
+  gym({ hook_event_name: 'SessionStart' }, 'coach-idle');
   say('IDLE-MARKED');
 }, Number(process.env.STUB_START_DELAY || 0));
 
@@ -28,12 +32,12 @@ function work() {
   if (working || !queue.length) return;
   working = true;
   const text = queue.shift();
-  const context = gym('context');
+  const context = gym({ hook_event_name: 'UserPromptSubmit', prompt: text }, 'context');
   say(`GOT: ${text}`);
   for (const l of context.split('\n').filter(Boolean)) say(`CTX: ${l}`);
   setTimeout(() => {
     say(`DONE: ${text}`);
-    gym('coach-idle');
+    gym({ hook_event_name: 'Stop', last_assistant_message: `DONE: ${text}` }, 'coach-idle');
     working = false;
     work();
   }, Number(process.env.STUB_WORK_MS || 400));

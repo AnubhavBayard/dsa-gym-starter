@@ -1,0 +1,10 @@
+/* The update card (UpdateCard.tsx): a popover at the bottom right of the view area, under nothing, over the page. */
+.app > .upd-card { grid-area: 2 / 2; align-self: end; justify-self: end; margin: 0 var(--s-4) var(--s-4) 0; max-height: calc(100% - 2 * var(--s-4)); overflow: auto; z-index: 40; }
+.upd-card .popover-head b { flex: 1; font-weight: var(--fw-medium); }
+.upd-from { color: var(--text-3); font-size: var(--fs-meta); }
+.upd-notes { max-height: 160px; overflow: auto; color: var(--text-2); font-size: var(--fs-label); }
+.upd-step { display: flex; align-items: flex-start; gap: var(--s-1h); color: var(--text-2); font-size: var(--fs-label); line-height: 1.4; }
+.upd-step > .lucide { flex: none; margin-top: 2px; }
+.upd-step.is-ok > .lucide { color: var(--ok); }
+.upd-step.is-bad > .lucide { color: var(--wa); }
+.upd-log { max-height: 120px; overflow: auto; margin: 0; padding: var(--s-1h) var(--s-2); border-radius: var(--r-sm); background: var(--code-bg); color: var(--text-3); font: var(--fs-meta) / 1.45 var(--mono); white-space: pre-wrap; word-break: break-word; }

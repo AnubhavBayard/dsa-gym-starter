@@ -65,6 +65,48 @@ export function at(doc: NoteDoc, path: number[]): NoteDoc | NoteNode {
   return n;
 }
 
+const levels = (n: NoteNode): number => 1 + Math.max(0, ...n.children.map(levels));
+const pathOf = (list: NoteNode[], node: NoteNode, path: number[] = []): number[] | null => {
+  for (let i = 0; i < list.length; i++) {
+    const found = list[i] === node ? [...path, i] : pathOf(list[i].children, node, [...path, i]);
+    if (found) return found;
+  }
+  return null;
+};
+
+/** What hanging `src`, with everything under it, under `dst` writes (owner, 2026-12-10: "connect the things to a
+ *  different folder ... make the logic node alone"). `dst` null is `notes/` itself: the branch becomes a topic of its
+ *  own. `writes` are the files' new trees in the order to save them: where it goes first, so a failure half-way leaves
+ *  a copy and never a loss; null is a file that goes away. `at` is where the moved node is afterwards. A string says
+ *  why it cannot be done, an empty one that there is nothing to do. */
+export function moveNode(files: NoteFile[], src: TNode, dst: TNode | null): { writes: [string, NoteDoc | null][]; at: { topic: string; path: number[] } } | string {
+  const docOf = (t: string) => files.find((f) => f.topic === t)!.doc;
+  // a topic goes as a heading with the file's name: its top text and its branches under it
+  const moved: NoteNode = structuredClone(src.depth ? at(docOf(src.topic), src.path) as NoteNode : { title: src.topic, ...docOf(src.topic) });
+  const rest = (): NoteDoc => editDoc(docOf(src.topic), src.path, (l, i) => l.splice(i, 1)); // its file without it
+  if (!dst) {
+    if (!src.depth) return '';
+    const name = slug(moved.title);
+    if (!TOPIC.test(name) || name.length > 60) return 'Its title cannot be a file name. Rename it with letters or digits first.';
+    if (files.some((f) => f.topic === name)) return `A topic named ${name} exists already.`;
+    return { writes: [[name, { body: moved.body, children: moved.children }], [src.topic, rest()]], at: { topic: name, path: [] } };
+  }
+  if (dst === src.parent) return '';
+  if (walk([src]).includes(dst)) return 'A branch cannot go under itself.';
+  if (dst.depth + levels(moved) > 6) return 'Notes can be at most 6 levels deep.';
+  const target = structuredClone(docOf(dst.topic));
+  const under = at(target, dst.path); // found before the cut below shifts the indexes
+  if (src.topic === dst.topic) {
+    let list = target.children;
+    for (const i of src.path.slice(0, -1)) list = list[i].children;
+    list.splice(src.path[src.path.length - 1], 1);
+  }
+  under.children.push(moved);
+  const writes: [string, NoteDoc | null][] = [[dst.topic, target]];
+  if (src.topic !== dst.topic) writes.push([src.topic, src.depth ? rest() : null]);
+  return { writes, at: { topic: dst.topic, path: pathOf(target.children, moved)! } };
+}
+
 // ---- layout: rows and columns of the graph (px). x comes from the measured pill widths (Graph.tsx). ----
 export const ROW = 36, NODE_H = 28, TOP = 50, TOPIC_GAP = 10;
 

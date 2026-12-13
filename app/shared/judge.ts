@@ -4,6 +4,7 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { lcMatch, splitAnswer } from './leetcode';
 import { loadConfig, listTests, loadMeta, Verdict, Meta, TestCase } from './store';
 
 // All language settings live here so another language can be added without a redesign.
@@ -211,7 +212,7 @@ export function runBinary(bin: string, input: string | Buffer, limits: Limits): 
 
 // ---- comparing -------------------------------------------------------------
 
-export function outputsMatch(expected: string, got: string, checker: 'tokens' | 'lines' = 'tokens'): boolean {
+export function outputsMatch(expected: string, got: string, checker: Meta['checker'] = 'tokens'): boolean {
   if (checker === 'lines') {
     const norm = (s: string) => s.replace(/[ \t\r]+$/gm, '').replace(/\n+$/, '');
     return norm(expected) === norm(got);
@@ -231,6 +232,7 @@ export interface TestResult {
   detail?: string; // signal name, exit code, or "output limit exceeded"
   got?: string;
   stderr?: string;
+  prints?: string; // a LeetCode problem: what his code printed besides the answer (stdout before the answer, plus stderr)
 }
 
 export interface JudgeResult {
@@ -266,6 +268,16 @@ function limitsFor(meta: Pick<Meta, 'timeLimitMs' | 'memoryLimitMb'>): Limits {
 
 export async function runOneTest(bin: string, input: string, expected: string | null, meta: Meta, name: string, sample: boolean): Promise<TestResult> {
   const r = await runBinary(bin, input, limitsFor(meta));
+  if (meta.checker === 'leetcode') {
+    // the hidden main() prints the answer after a marker line; everything else is his debug printing
+    const { answer, prints } = splitAnswer(r.stdout, r.stderr);
+    const base = { name, sample, timeMs: r.timeMs, got: answer ?? '', prints: clip(prints, 8000) };
+    if (r.status === 'tle') return { ...base, status: 'tle' };
+    if (r.status !== 'ok') return { ...base, status: 're', detail: describeCrash(r) };
+    if (answer === null) return { ...base, status: 're', detail: 'the program ended before his function returned' };
+    if (expected !== null && !lcMatch(expected, answer, !!meta.source?.anyOrder)) return { ...base, status: 'wa' };
+    return { ...base, status: 'pass' };
+  }
   const base = { name, sample, timeMs: r.timeMs, got: clip(r.stdout), stderr: clip(r.stderr, 4000) };
   if (r.status === 'tle') return { ...base, status: 'tle' };
   if (r.status !== 'ok') return { ...base, status: 're', detail: describeCrash(r) };

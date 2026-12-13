@@ -5,6 +5,8 @@ import os from 'node:os';
 import path from 'node:path';
 import type { WebSocket } from 'ws';
 import type { IPty } from 'node-pty';
+import { agentLaunch, plainText } from '../shared/agent';
+import { weekText, weeksToSummarize, writeWeek } from '../shared/chats';
 import { APP_DIR, GYM_DIR, P, isoLocal, loadCoachState, loadConfig, localDay, readJson, writeJson } from '../shared/store';
 import type { CoachApi } from './index';
 
@@ -17,6 +19,21 @@ const PARENT_SESSION_VARS = [
   'CLAUDE_CODE_MESSAGING_SOCKET', 'CLAUDE_CODE_MESSAGING_TOKEN', 'CLAUDE_CODE_BRIDGE_SESSION_ID', 'CLAUDE_CODE_CHILD_NOTES_DIR',
   'CLAUDE_CODE_SESSION_ATTENDED', 'CLAUDE_CODE_EXECPATH',
 ];
+
+/** Sets a pty's size. The pane sends the size it already has only after it attaches (it skips repeats otherwise), and an
+ *  attach replays a byte log written at older sizes, which leaves fragments (2026-12-10, his screenshot of a new tab).
+ *  Claude Code repaints only on a real size change, so a repeat nudges the width and back: a full repaint. */
+export function resizePty(term: IPty, cols: number, rows: number) {
+  if (term.cols !== cols || term.rows !== rows) return term.resize(cols, rows);
+  term.resize(cols - 1, rows);
+  setTimeout(() => {
+    try {
+      term.resize(cols, rows);
+    } catch {
+      /* the pty just exited */
+    }
+  }, 60); // 60 ms apart repainted cleanly in a measured run (headless xterm, Claude Code 2.1.337)
+}
 
 export function coachEnv(): Record<string, string> {
   const config = loadConfig();
@@ -39,12 +56,63 @@ export function coachEnv(): Record<string, string> {
 }
 
 /** Claude Code keeps each folder's conversations in <config dir>/projects/<folder path with dashes>/. */
-function hasPastChat(): boolean {
-  const base = process.env.CLAUDE_CONFIG_DIR || path.join(os.homedir(), '.claude');
+const chatDir = () => path.join(process.env.CLAUDE_CONFIG_DIR || path.join(os.homedir(), '.claude'), 'projects', fs.realpathSync(GYM_DIR).replace(/[^a-zA-Z0-9]/g, '-'));
+
+/** Is there a conversation of today to go on with? An older one is not continued: it would load every message and
+ *  image of the past weeks into each new turn (owner, 2026-12-10: "I don't want you to read all the things from the
+ *  start"). What was said before today is in gym/chats (shared/chats.ts), and `/resume` in the pane still opens any
+ *  earlier conversation. */
+export function chatFromToday(dir: string = chatDir(), today: string = localDay(new Date())): boolean {
   try {
-    return fs.readdirSync(path.join(base, 'projects', fs.realpathSync(GYM_DIR).replace(/[^a-zA-Z0-9]/g, '-'))).some((f) => f.endsWith('.jsonl'));
+    return fs.readdirSync(dir).some((f) => f.endsWith('.jsonl') && localDay(fs.statSync(path.join(dir, f)).mtime) === today);
   } catch {
     return false;
+  }
+}
+
+const WEEK_NOTES = `You are given one week of chat logs between a student, who is learning data structures and algorithms in C++, and his coach. Each "## <date> HH:MM <id>" heading starts one exchange: the lines that begin with ">" are the student's message, the text after them is the coach's final answer. The id is the problem that was open in the app at that moment; he often asks about a problem from another site while it is open, so name an exchange by what it is about, and give the id only when the exchange is about that problem. "[image]" marks an image that was not stored.
+
+Write the notes the coach will read in a later conversation to remember this week. Rules:
+- Markdown only, and nothing before or after the notes. The first line is "# Week of <first date> to <last date>", with the dates from the log.
+- One "## <date>" section for each day that has exchanges, holding only what happened under that date's headings, with 2 to 5 bullets of at most 30 words each: what he worked on, what he asked, what he got wrong and what fixed it, what was left unfinished.
+- Then "## Carry forward" with at most 8 bullets: preferences and decisions he stated (how he wants to be taught, what he dislikes), mistakes that came back, open questions, things the coach promised.
+- Third person throughout: "he" for the student, "the coach" for the coach.
+- Facts from the log only. Do not invent, do not give advice, do not address anyone. Keep names, ids, numbers and code identifiers exact.
+- At most 600 words in total.`;
+
+let summarizing = false;
+/** Writes the summary of every finished week of gym/chats that has none, one small headless Claude call each: no tools,
+ *  no stored session, and outside gym/, so that neither the coach's hooks nor its CLAUDE.md run for it. A call that
+ *  fails (offline, logged out, an older CLI) writes nothing, and the next start tries again.
+ *  Sonnet, not Haiku: on the same week (2026-W49, 23,900 tokens in; measured 2026-12-11) Haiku put notes under the
+ *  wrong day in 3 of 4 runs and Sonnet in 0 of 1, for about $0.12 of usage a week instead of under $0.01. */
+export async function summarizeWeeks(): Promise<void> {
+  if (summarizing) return;
+  summarizing = true;
+  try {
+    const config = loadConfig();
+    if (config.agent !== 'claude') return; // a headless Claude call: the other agents have no equivalent here
+    const args = ['-p', '--model', 'sonnet', '--no-session-persistence', '--tools', '', '--setting-sources', 'project,local', '--strict-mcp-config', '--no-chrome', '--system-prompt', WEEK_NOTES, '--output-format', 'json'];
+    for (const week of weeksToSummarize()) {
+      const text = await new Promise<string>((resolve) => {
+        const child = execFile(config.paths.claude || config.coachCommand, args, { cwd: os.tmpdir(), env: coachEnv(), timeout: 240000, maxBuffer: 8 * 1024 * 1024 }, (err, stdout) => {
+          try {
+            const r = err ? null : JSON.parse(stdout);
+            resolve(r && !r.is_error && typeof r.result === 'string' ? r.result.trim() : '');
+          } catch {
+            resolve('');
+          }
+        });
+        child.stdin?.on('error', () => {}); // the command ended before it read its input
+        child.stdin?.end(weekText(week));
+      });
+      if (!text) return;
+      writeWeek(week, text);
+    }
+  } catch {
+    /* the summaries are a convenience: never the server's problem */
+  } finally {
+    summarizing = false;
   }
 }
 
@@ -60,6 +128,7 @@ export function startCoach(opts: { broadcast(msg: object): void }): CoachApi {
   let sending = false;
   let busySince = 0;
   let command = '';
+  let claude = true; // the dock runs Claude Code: its hooks say when it is ready and busy (the others have none)
   let started = false; // the first start has happened (it waits for the pane's size)
   const pending = new Map<string, string>(); // at most one request per kind
   const setBusy = (b: boolean) => {
@@ -76,10 +145,21 @@ export function startCoach(opts: { broadcast(msg: object): void }): CoachApi {
 
   function start(resume: boolean, greet = !resume) {
     const config = loadConfig();
-    command = config.paths.claude || config.coachCommand;
-    const args = [...config.coachArgs];
-    if (config.model) args.push('--model', config.model);
-    if (resume) args.push('--continue');
+    let launch;
+    try {
+      launch = agentLaunch(config);
+    } catch (e: any) {
+      term = null;
+      output(`\r\nCould not read the agent command: ${e.message}. Fix it in Settings.\r\n`);
+      announce();
+      return;
+    }
+    command = launch.command;
+    claude = launch.claude;
+    const args = launch.args;
+    // --model and --continue are Claude Code's flags
+    if (claude && config.model) args.push('--model', config.model);
+    if (claude && resume) args.push('--continue');
     if (greet && config.greetOnLaunch) {
       // greet on the first launch of the day only
       const app = readJson<{ lastGreetDay?: string }>(P.data('app.json'), {});
@@ -104,6 +184,16 @@ export function startCoach(opts: { broadcast(msg: object): void }): CoachApi {
       return;
     }
     const mine = term;
+    // ponytail: no hook tells these agents they are ready, so a wait stands in. shortcut: a first-run trust question of
+    // the agent can still be open when the wait ends, upgrade if one eats a request.
+    if (!claude) {
+      setTimeout(() => {
+        if (term !== mine) return;
+        ready = true;
+        announce();
+        flush();
+      }, Number(process.env.GYM_AGENT_READY_MS ?? 6000)).unref();
+    }
     mine.onData(output);
     mine.onExit(({ exitCode }) => {
       if (term !== mine) return; // an old pty finishing after a restart
@@ -123,7 +213,7 @@ export function startCoach(opts: { broadcast(msg: object): void }): CoachApi {
     pending.delete(kind);
     sending = true;
     const target = term;
-    target.write(text);
+    target.write(claude ? text : plainText(text));
     setTimeout(() => {
       if (term === target) target.write('\r');
       // The UserPromptSubmit hook marks the coach busy. If it never fires, do not stay stuck.
@@ -162,16 +252,20 @@ export function startCoach(opts: { broadcast(msg: object): void }): CoachApi {
   }, 4000);
   poll.unref();
 
-  // The coach should remember earlier chats. Restart still gives a fresh one.
+  // The owner (2026-11-20): the coach should remember earlier chats. Restart still gives a fresh one.
+  // The owner (2026-12-10): a new day starts a new conversation (chatFromToday); the earlier ones are in gym/chats.
+  // shortcut: an app left open over midnight keeps its conversation, upgrade if he stops closing it at night.
   // The first start waits for the pane to report its size: Claude Code prints a resumed chat once, wrapped at the
   // width it starts with, and a later resize repaints only the visible screen (measured 2026-11-22), so a start at
   // the default 100 columns left the whole restored chat wrapped for a terminal of another width. With no pane
   // within the wait (no window opened), it starts at the default size.
   const first = () => {
     if (started) return;
+    if (!loadConfig().setupDone) return; // the first-run screen picks the agent; saving it restarts the coach
     started = true;
     clearTimeout(waiting);
-    start(loadConfig().rememberChats && hasPastChat(), true);
+    start(loadConfig().rememberChats && chatFromToday(), true);
+    void summarizeWeeks();
   };
   const waiting = setTimeout(first, Number(process.env.GYM_COACH_WAIT_MS ?? 20000)); // a cold launch can take seconds to load the window
 
@@ -190,7 +284,7 @@ export function startCoach(opts: { broadcast(msg: object): void }): CoachApi {
         size = { cols: Math.min(msg.cols, 500), rows: Math.min(msg.rows, 300) };
         if (!started) return first(); // the pane's size is known: start the coach at it
         try {
-          term?.resize(size.cols, size.rows);
+          if (term) resizePty(term, size.cols, size.rows);
         } catch {
           /* the pty just exited */
         }
@@ -242,11 +336,10 @@ export function startCoach(opts: { broadcast(msg: object): void }): CoachApi {
 
 /** Fallback when the embedded pane cannot work: an external terminal in gym/. */
 export function openExternalTerminal(): void {
-  const config = loadConfig();
-  const command = config.paths.claude || config.coachCommand;
-  spawnProcess('gnome-terminal', [`--working-directory=${GYM_DIR}`, '--', command, ...config.coachArgs], {
+  const { command, args } = agentLaunch(loadConfig());
+  spawnProcess('gnome-terminal', [`--working-directory=${GYM_DIR}`, '--', command, ...args], {
     env: coachEnv(),
     detached: true,
     stdio: 'ignore',
-  }).unref();
+  }).on('error', () => {}).unref(); // no gnome-terminal must not take the server down
 }

@@ -15,4 +15,5 @@ description: Tell the student how he is doing and plan the next problems. Use wh
    - a stale topic, a `fading` mistake, or an old active mistake (oldest "Last seen") before more new material,
    - levels per `gym-new`: up after two clean solves at a level, down after a give-up.
    Unsolved problems already in the list go first only if their level fits that rule; otherwise list them after.
-4. No headings and no tables. This message (three lines, the proposals, the question) may go past the 5-line limit in CLAUDE.md. End with one question: does he agree? If he does, build the new ones now with the `gym-new` skill, one after another, so there is a queue for days when Claude is not available.
+   A proposal may be a free LeetCode problem: give its number and title, never a link. When he agrees, add it with `gym add-leetcode` (CLAUDE.md, "LeetCode problems"); it then sits in Problems with the LeetCode logo.
+4. No headings and no tables. This message (three lines, the proposals, the question) may go past the 5-line limit in CLAUDE.md. End with one question: does he agree? If he does, add the LeetCode ones with `gym add-leetcode` and build the new ones now with the `gym-new` skill, one after another, so there is a queue for days when Claude is not available.

@@ -1,0 +1,26 @@
+/* First-run screen and the Profile dialog (shell/Setup.tsx) */
+.setup { height: 100vh; overflow: auto; display: grid; place-items: center; padding: var(--pad); background: var(--ground); }
+.setup-panel { width: 480px; max-width: 100%; padding: 20px; border-radius: var(--r-panel); background: var(--surface); border: 1px solid var(--line); display: grid; gap: 16px; }
+.setup-title { display: flex; align-items: center; gap: 10px; font-size: var(--fs-object); font-weight: 600; }
+.setup-title :is(.i, .lucide) { width: 20px; height: 20px; color: var(--text-3); }
+.setup-form { display: grid; gap: 16px; }
+.setup-group { display: grid; gap: 6px; margin: 0; padding: 0; border: 0; min-width: 0; }
+.setup-group legend { padding: 0; margin-bottom: 6px; }
+.setup-soft { color: var(--text-3); font-size: var(--fs-meta); margin-left: 6px; }
+.setup-handle { display: grid; grid-template-columns: 150px minmax(0, 1fr); gap: 10px; align-items: center; }
+.setup-site { display: flex; align-items: center; gap: 8px; color: var(--text-2); }
+.setup-site .pf-icon { width: 16px; height: 16px; }
+.setup-agent { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; min-height: 40px; padding: 8px 10px; border-radius: var(--r-control); border: 1px solid var(--line); background: var(--raised); cursor: pointer; }
+.setup-agent:hover { background: var(--hover); }
+.setup-agent.is-on { border-color: var(--accent); }
+.setup-agent:has(input[type="radio"]:focus-visible) { outline: 2px solid var(--accent); outline-offset: 1px; }
+.setup-agent input[type="radio"] { appearance: none; width: 14px; height: 14px; border-radius: 50%; border: 1.5px solid var(--text-3); display: grid; place-items: center; flex: none; margin: 0; }
+.setup-agent input[type="radio"]:checked { border-color: var(--accent); }
+.setup-agent input[type="radio"]:checked::after { content: ""; width: 6px; height: 6px; border-radius: 50%; background: var(--accent); }
+.setup-agent-name { flex: 1; font-weight: 500; min-width: 0; }
+.setup-ok :is(.i, .lucide) { color: var(--ac); }
+.setup-cmd { flex-basis: 100%; display: flex; align-items: center; justify-content: space-between; gap: 8px; padding-left: 24px; color: var(--text-2); }
+.setup-cmd code { font-family: var(--mono); font-size: var(--fs-label); overflow-wrap: anywhere; }
+.setup-other { flex-basis: 100%; width: auto; margin-left: 24px; flex: 1 1 100%; }
+dialog.dialog:has(.setup-form) { width: 480px; max-width: 94vw; }
+dialog.dialog .setup-form { max-height: 70vh; overflow: auto; padding-right: 2px; }

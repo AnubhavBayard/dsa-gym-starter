@@ -3,6 +3,7 @@ import { useEffect, useRef, useState } from 'react';
 import { api } from '../../api';
 import { BlockError, Button, confirmDialog, EmptyState, IconButton, Keys, Markdown, Skeleton, Tabs, toast, Verdict, dayTime } from '../../ui';
 import { BotMessageSquare, ChevronRight, History, Lightbulb, Lock, PanelLeftClose, ScanSearch, Target, Undo2 } from '../../ui/icons';
+import { lcInput } from './Console';
 
 export interface Sample { name: string; input: string; output: string }
 export interface SubmissionRow {
@@ -10,7 +11,8 @@ export interface SubmissionRow {
   warnings: number; maxTimeMs: number; secondsSinceOpen: number; note: string | null;
 }
 export interface Problem {
-  meta: { id: string; title: string; topics: string[]; level: number; timeLimitMs: number; memoryLimitMb: number; why: string; targets?: string[] };
+  meta: { id: string; title: string; topics: string[]; level: number; timeLimitMs: number; memoryLimitMb: number; why: string; targets?: string[];
+    source?: { num: string; difficulty: string; url: string; fn?: { params: { name: string }[] } } };
   statement: string; samples: Sample[]; code: string; openedAt: string | null; solved: boolean; solutionViewed: boolean;
   hasApproach: boolean; hintLevel: number;
   submissions: SubmissionRow[];
@@ -65,7 +67,7 @@ function Statement({ p }: { p: Problem }) {
         <div key={s.name} className="example">
           <h4>Example{p.samples.length > 1 ? ` ${i + 1}` : ''}</h4>
           <div className="io">
-            <div><span className="io-label">Input</span><pre>{s.input || ' '}</pre></div>
+            <div><span className="io-label">Input</span><pre>{lcInput(s.input, p.meta.source?.fn?.params.map((x) => x.name)) || ' '}</pre></div>
             <div><span className="io-label">Output</span><pre>{s.output || ' '}</pre></div>
           </div>
         </div>

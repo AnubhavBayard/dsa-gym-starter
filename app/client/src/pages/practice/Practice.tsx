@@ -6,8 +6,8 @@ import { api } from '../../api';
 import type { Boot } from '../../App';
 import { usePane } from '../../shell/layout';
 import { ViewHeader } from '../../shell/ViewHeader';
-import { BlockError, Button, Chip, EmptyState, IconButton, Keys, Level, Skeleton, toast, topicName } from '../../ui';
-import { Clock, Dumbbell, FileCode, ListChecks, PanelLeftOpen, Play, Send } from '../../ui/icons';
+import { BlockError, Button, Chip, EmptyState, IconButton, Keys, LcMark, Level, Skeleton, toast, topicName } from '../../ui';
+import { ArrowRight, Clock, Dumbbell, FileCode, ListChecks, PanelLeftOpen, Play, Send } from '../../ui/icons';
 import { Divider } from '../../util';
 import { Console, type ConsoleTab, type Result, type Reveal } from './Console';
 import { Editor, type EditorHandle } from './Editor';
@@ -22,6 +22,7 @@ interface Props {
   dataVersion: number;
   onOpened(openedAt: string | null): void;
   onChanged(): void;
+  onOpen(id: string): void;
   onBrowse(): void;
 }
 
@@ -31,7 +32,7 @@ const putCode = (id: string, code: string, keepalive = false) =>
     .then((r) => { if (!r.ok) throw new Error(`HTTP ${r.status}`); });
 const seconds = (ms: number) => `${Number((ms / 1000).toFixed(2))} s`;
 
-export function Practice({ boot, problemId, visible, dataVersion, onOpened, onChanged, onBrowse }: Props) {
+export function Practice({ boot, problemId, visible, dataVersion, onOpened, onChanged, onOpen, onBrowse }: Props) {
   const [p, setP] = useState<Problem | null>(null);
   const [loadError, setLoadError] = useState('');
   const [tab, setTab] = useState<PanelTab>('statement');
@@ -194,6 +195,11 @@ export function Practice({ boot, problemId, visible, dataVersion, onOpened, onCh
 
   const { meta } = p;
   const total = p.submissions[0]?.total;
+  // Next, once this problem is solved or given up: the first problem after it that he has still to solve, else the nearest one before it
+  const toSolve = (r: Boot['problems'][number]) => r.status === 'new' || r.status === 'attempted';
+  const at = boot.problems.findIndex((r) => r.id === meta.id);
+  const next = at < 0 || toSolve(boot.problems[at]) ? undefined
+    : boot.problems.slice(at + 1).find(toSolve) ?? boot.problems.slice(0, at).reverse().find(toSolve);
   const dragProblem = (d: number) => { setProblemOpen(true); setProblemW((w) => Math.round((w ?? problemRef.current?.getBoundingClientRect().width ?? 400) + d)); };
   // the pointer: the panel's edge follows it; dragged to under half of the panel's floor (220px) the panel hides, and comes back the same way
   const dragProblemTo = (x: number) => {
@@ -218,10 +224,13 @@ export function Practice({ boot, problemId, visible, dataVersion, onOpened, onCh
     <div className={`practice ${!problemOpen ? 'is-problem-shut' : problemW !== null ? 'has-w' : ''}`} style={problemW !== null ? { '--problem-w': `${problemW}px` } as React.CSSProperties : undefined}>
       <ViewHeader view="practice" title={meta.title}
         meta={<>
+          {meta.source && <LcMark num={meta.source.num} difficulty={meta.source.difficulty} />}
           {meta.topics.map((t) => <Chip key={t}>{topicName(t)}</Chip>)}
-          <Chip className="pr-fact"><Level n={meta.level} show="word" /></Chip>
-          <Chip icon={Clock} data-tip="Time limit"><span className="num">{seconds(meta.timeLimitMs)}</span></Chip>
-          <Chip data-tip="Memory limit"><span className="num">{meta.memoryLimitMb} MB</span></Chip>
+          {meta.source ? <a className="chip chip-problem" href={meta.source.url} data-tip="Opens the problem on leetcode.com">Open on LeetCode</a> : <>
+            <Chip className="pr-fact"><Level n={meta.level} show="word" /></Chip>
+            <Chip icon={Clock} data-tip="Time limit"><span className="num">{seconds(meta.timeLimitMs)}</span></Chip>
+            <Chip data-tip="Memory limit"><span className="num">{meta.memoryLimitMb} MB</span></Chip>
+          </>}
         </>}>
         <SaveToNotes id={meta.id} title={meta.title} topics={meta.topics} />
       </ViewHeader>
@@ -250,8 +259,15 @@ export function Practice({ boot, problemId, visible, dataVersion, onOpened, onCh
               {saved === 'saved' ? 'Saved' : saved === 'dirty' ? 'Unsaved' : 'Not saved'}
             </span>
             <span className="space" />
-            <Button icon={Play} kbd="Ctrl+Enter" tip="Run on the samples" busy={busy === 'run'} disabled={!!busy} onClick={run} data-action="run">Run</Button>
-            <Button variant="primary" icon={Send} kbd="Ctrl+Shift+Enter" tip={total ? `Judge on all ${total} tests` : 'Judge on every test'} busy={busy === 'submit'} disabled={!!busy} onClick={submit} data-action="submit">Submit</Button>
+            {/* Next sits before Run: Run and Submit keep their places, so a second click on Submit never lands on it.
+                One chalk button on a screen: with a next problem to open, Submit hands the chalk over */}
+            {next && (
+              <Button variant="primary" icon={ArrowRight} tip={next.title} aria-label={`Next: ${next.title}`} onClick={() => onOpen(next.id)} data-action="next">
+                <span className="pr-next-label">Next<span className="pr-next-title">: {next.title}</span></span>
+              </Button>
+            )}
+            <Button icon={Play} kbd="Ctrl+Enter" tipKbd="Ctrl+Enter" tip={meta.source ? 'Run the examples on this laptop' : 'Run on the samples'} busy={busy === 'run'} disabled={!!busy} onClick={run} data-action="run">Run</Button>
+            <Button variant={next ? undefined : 'primary'} icon={Send} kbd="Ctrl+Shift+Enter" tipKbd="Ctrl+Shift+Enter" tip={meta.source ? 'Send to LeetCode. Your cout and printf lines are switched off in what is sent: keep them' : total ? `Judge on all ${total} tests` : 'Judge on every test'} busy={busy === 'submit'} disabled={!!busy} onClick={submit} data-action="submit">Submit</Button>
           </div>
           <div className="editor-wrap">
             <Editor ref={editor} code={p.code} docKey={meta.id} diagnostics={result?.diagnostics ?? []} onChange={onChange} onRun={run} onSubmit={submit} />
@@ -260,7 +276,8 @@ export function Practice({ boot, problemId, visible, dataVersion, onOpened, onCh
         <Divider vertical={!side} label="Resize the console" onDrag={side ? dragSide : dragConsole} onDragTo={side ? undefined : dragConsoleTo} />
         <div className="console-slot" ref={consoleRef}>
           <Console result={result} busy={busy} error={error} reveal={reveal} revealCost={boot.settings.scoring?.revealPenalty ?? 5} samples={p.samples}
-            open={consoleOpen} onOpen={setConsoleOpen} tab={consoleTab} onTab={setConsoleTab} custom={custom} onCustom={setCustom} onReveal={doReveal} />
+            open={consoleOpen} onOpen={setConsoleOpen} tab={consoleTab} onTab={setConsoleTab} custom={custom} onCustom={setCustom} onReveal={doReveal}
+            params={meta.source ? meta.source.fn?.params.map((x) => x.name) ?? [] : undefined} />
         </div>
       </div>
     </div>

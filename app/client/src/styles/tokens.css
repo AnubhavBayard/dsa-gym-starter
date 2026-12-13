@@ -56,6 +56,10 @@
   --ce: #2fae9d;   --ce-bg: #192a29;    /* compile error */
 
   /* type */
+  /* preview: LeetCode problems (its own orange; its difficulty colours, on its problems only) */
+  --lc: #ffa116; --lc-bg: #2e2416; --lc-easy: #2cbb5d; --lc-medium: #ffc01e; --lc-hard: #ff5b5b;
+  --pf-leetcode: #ffa116; --pf-codeforces: #3b9de0; --pf-codechef: #c59d7c; --pf-hackerrank: #00ea64; --pf-smartinterviews: #f3de6f; /* brand colours; Codeforces and CodeChef lightened to read on dark */
+
   --font: "Archivo Variable", "Archivo", system-ui, sans-serif;
   --mono: "JetBrains Mono Variable", "JetBrains Mono", ui-monospace, monospace;
   --fs-meta: 11px;    /* floor: nothing smaller */
@@ -113,4 +117,12 @@
   --s-4: 16px; --s-4h: 18px; --s-5: 24px; --s-6: 32px; --s-7: 40px;
   --ctl-h: var(--control-h); --ctl-h-sm: 26px; --vh-h: var(--topbar-h);
   --panel2: var(--well); --muted: var(--ink-3); --accent-ink: var(--on-accent); --warn: var(--tle); --bad: var(--wrong); --info: var(--heat-4);
+}
+
+/* phone sizes (phone/, the Android app's web part): fingers, not a pointer. Touch targets 44px and up. */
+:root {
+  --ph-target: 44px;
+  --ph-fs-meta: 12px; --ph-fs-label: 13px; --ph-fs-body: 15px; --ph-fs-emph: 16px; --ph-fs-title: 22px;
+  --ph-r: 12px; --ph-r-sm: 10px;
+  --ph-pad: 16px;
 }

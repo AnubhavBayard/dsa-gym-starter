@@ -1,8 +1,11 @@
 {
   "permissions": {
-    "allow": ["Bash(gym *)", "Bash(bin/gym *)", "Bash(./bin/gym *)", "Bash(graphify *)", "Edit(/problems/**)", "Edit(/learnings.md)", "Edit(/notes/**)"],
-    "deny": ["Edit(/workspace/**)", "Edit(/data/**)"]
+    "allow": ["Bash(gym *)", "Bash(bin/gym *)", "Bash(./bin/gym *)", "Bash(graphify *)", "Edit(/problems/**)", "Edit(/learnings.md)", "Edit(/notes/**)", "Edit(/advice/**)", "Edit(/visuals/**)"],
+    "deny": ["Edit(/workspace/**)", "Edit(/data/**)", "Edit(/chats/**)"]
   },
+  "skillOverrides": { "auto-mode-setup": "off" },
+  "tui": "fullscreen",
+  "viewMode": "focus",
   "hooks": {
     "SessionStart": [
       { "hooks": [ { "type": "command", "command": "\"$CLAUDE_PROJECT_DIR\"/bin/gym coach-idle" } ] }

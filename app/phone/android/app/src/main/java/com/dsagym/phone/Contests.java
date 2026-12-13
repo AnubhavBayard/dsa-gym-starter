@@ -1,0 +1,326 @@
+package com.dsagym.phone;
+
+import android.app.AlarmManager;
+import android.app.PendingIntent;
+import android.content.Context;
+import android.content.Intent;
+import android.content.SharedPreferences;
+import android.net.Uri;
+import android.util.Log;
+import java.io.ByteArrayOutputStream;
+import java.io.IOException;
+import java.io.InputStream;
+import java.io.OutputStream;
+import java.net.HttpURLConnection;
+import java.net.URL;
+import java.net.UnknownHostException;
+import java.nio.charset.StandardCharsets;
+import java.text.SimpleDateFormat;
+import java.time.OffsetDateTime;
+import java.util.ArrayList;
+import java.util.Date;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Locale;
+import java.util.Set;
+import java.util.TreeMap;
+import org.json.JSONArray;
+import org.json.JSONException;
+import org.json.JSONObject;
+
+/**
+ * The contests and their alarms. The phone reads the platforms' public contest lists itself (no laptop, no server, no
+ * login), keeps them in the SharedPreferences "contests", and sets one alarm clock per contest, LEAD before its start.
+ * The readers follow app/shared/contests.ts, the laptop's: change both together.
+ */
+final class Contests {
+
+    static final String TAG = "DsaGymContests";
+    static final long MIN = 60_000L;
+    static final long LEAD = 15 * MIN;
+    static final long SNOOZE = 5 * MIN;
+    static final String[] PLATFORMS = { "codeforces", "leetcode", "codechef", "hackerrank" };
+    private static final String UA =
+        "Mozilla/5.0 (Linux; Android 16) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0 Mobile Safari/537.36";
+
+    private Contests() {}
+
+    static SharedPreferences prefs(Context c) {
+        return c.getSharedPreferences("contests", Context.MODE_PRIVATE);
+    }
+
+    static String key(JSONObject x) {
+        return x.optString("platform") + ":" + x.optString("id");
+    }
+
+    static String platformName(String id) {
+        switch (id) {
+            case "codeforces":
+                return "Codeforces";
+            case "leetcode":
+                return "LeetCode";
+            case "codechef":
+                return "CodeChef";
+            case "hackerrank":
+                return "HackerRank";
+            default:
+                return "DSA Gym";
+        }
+    }
+
+    static String hhmm(long ms) {
+        return new SimpleDateFormat("HH:mm", Locale.US).format(new Date(ms));
+    }
+
+    /** "3 h 12 m", "12 m", "2 d 4 h": the two largest units, as the web page says it */
+    static String span(long ms) {
+        long m = Math.max(0, Math.round(ms / 60000.0));
+        if (m < 60) return m + " m";
+        if (m < 1440) return (m / 60) + " h" + (m % 60 > 0 ? " " + (m % 60) + " m" : "");
+        return (m / 1440) + " d" + ((m % 1440) / 60 > 0 ? " " + ((m % 1440) / 60) + " h" : "");
+    }
+
+    /** {at, errors, list}: what the last read left, or {} before the first */
+    static JSONObject load(Context c) {
+        try {
+            return new JSONObject(prefs(c).getString("data", "{}"));
+        } catch (JSONException e) {
+            return new JSONObject();
+        }
+    }
+
+    /** a stored list of strings (platforms off, contests muted, alarms set); anything else reads as empty */
+    static Set<String> strings(SharedPreferences sp, String name) {
+        Set<String> out = new HashSet<>();
+        try {
+            JSONArray a = new JSONArray(sp.getString(name, "[]"));
+            for (int i = 0; i < a.length(); i++) if (a.opt(i) instanceof String) out.add(a.getString(i));
+        } catch (JSONException ignored) {}
+        return out;
+    }
+
+    static void put(JSONObject o, String k, Object v) {
+        try {
+            o.put(k, v);
+        } catch (JSONException ignored) {}
+    }
+
+    /** Reads every list. A platform that fails keeps the contests it gave before and says why. Then sets the alarms. */
+    static synchronized void refresh(Context c) {
+        JSONArray old = load(c).optJSONArray("list");
+        List<JSONObject> all = new ArrayList<>();
+        JSONObject errors = new JSONObject();
+        TreeMap<String, Integer> counts = new TreeMap<>();
+        for (String p : PLATFORMS) {
+            List<JSONObject> got = new ArrayList<>();
+            try {
+                got = read(p);
+            } catch (Exception e) {
+                put(errors, p, why(e));
+                if (old != null) for (int i = 0; i < old.length(); i++) {
+                    JSONObject x = old.optJSONObject(i);
+                    if (x != null && p.equals(x.optString("platform"))) got.add(x);
+                }
+            }
+            all.addAll(got);
+        }
+        long now = System.currentTimeMillis();
+        all.removeIf((x) -> x.optLong("start") + x.optLong("minutes") * MIN <= now);
+        all.sort((a, b) -> a.optLong("start") != b.optLong("start")
+            ? Long.compare(a.optLong("start"), b.optLong("start"))
+            : a.optString("name").compareTo(b.optString("name")));
+        for (JSONObject x : all) counts.merge(x.optString("platform"), 1, Integer::sum);
+        JSONObject out = new JSONObject();
+        put(out, "at", now);
+        put(out, "errors", errors);
+        put(out, "list", new JSONArray(all));
+        prefs(c).edit().putString("data", out.toString()).commit();
+        Log.i(TAG, "read " + all.size() + " contests " + counts + ", errors " + errors);
+        schedule(c);
+    }
+
+    private static JSONObject contest(String platform, String id, String name, long start, long minutes, String url) {
+        JSONObject x = new JSONObject();
+        put(x, "platform", platform);
+        put(x, "id", id);
+        put(x, "name", name);
+        put(x, "start", start);
+        put(x, "minutes", minutes);
+        put(x, "url", url);
+        return x;
+    }
+
+    private static List<JSONObject> read(String p) throws Exception {
+        List<JSONObject> out = new ArrayList<>();
+        switch (p) {
+            case "codeforces": {
+                JSONArray a = new JSONObject(get("https://codeforces.com/api/contest.list?gym=false", null)).getJSONArray("result");
+                for (int i = 0; i < a.length(); i++) {
+                    JSONObject c = a.getJSONObject(i);
+                    String phase = c.optString("phase");
+                    if (!(phase.equals("BEFORE") || phase.equals("CODING")) || !c.has("startTimeSeconds")) continue;
+                    long id = c.getLong("id");
+                    out.add(contest(p, String.valueOf(id), c.getString("name"), c.getLong("startTimeSeconds") * 1000,
+                        Math.round(c.optLong("durationSeconds") / 60.0), "https://codeforces.com/contests/" + id));
+                }
+                break;
+            }
+            case "leetcode": {
+                String q = "{\"query\":\"{ topTwoContests { title titleSlug startTime duration } }\"}";
+                JSONArray a = new JSONObject(get("https://leetcode.com/graphql", q)).getJSONObject("data").getJSONArray("topTwoContests");
+                for (int i = 0; i < a.length(); i++) {
+                    JSONObject c = a.getJSONObject(i);
+                    String slug = c.getString("titleSlug");
+                    out.add(contest(p, slug, c.getString("title"), c.getLong("startTime") * 1000,
+                        Math.round(c.optLong("duration") / 60.0), "https://leetcode.com/contest/" + slug));
+                }
+                break;
+            }
+            case "codechef": {
+                JSONObject j = new JSONObject(get("https://www.codechef.com/api/list/contests/all?sort_by=START&sorting_order=asc&offset=0&mode=all", null));
+                for (String part : new String[] { "present_contests", "future_contests" }) {
+                    JSONArray a = j.optJSONArray(part);
+                    if (a == null) continue;
+                    for (int i = 0; i < a.length(); i++) {
+                        JSONObject c = a.getJSONObject(i);
+                        String iso = c.optString("contest_start_date_iso");
+                        if (iso.isEmpty()) continue;
+                        long minutes;
+                        try {
+                            minutes = Long.parseLong(c.optString("contest_duration").trim());
+                        } catch (NumberFormatException e) {
+                            minutes = 0;
+                        }
+                        String code = c.getString("contest_code");
+                        out.add(contest(p, code, c.getString("contest_name"), OffsetDateTime.parse(iso).toInstant().toEpochMilli(), minutes,
+                            "https://www.codechef.com/" + code));
+                    }
+                }
+                break;
+            }
+            case "hackerrank": {
+                JSONArray a = new JSONObject(get("https://www.hackerrank.com/rest/contests/upcoming?limit=30", null)).getJSONArray("models");
+                for (int i = 0; i < a.length(); i++) {
+                    JSONObject c = a.getJSONObject(i);
+                    long s = c.optLong("epoch_starttime");
+                    if (s == 0 || c.optBoolean("ended")) continue;
+                    String slug = c.getString("slug");
+                    out.add(contest(p, slug, c.getString("name"), s * 1000, Math.round((c.optLong("epoch_endtime", s) - s) / 60.0),
+                        "https://www.hackerrank.com/contests/" + slug));
+                }
+                break;
+            }
+            default:
+                break;
+        }
+        return out;
+    }
+
+    /** GET, or POST of JSON (LeetCode's GraphQL) when body is given */
+    private static String get(String url, String body) throws IOException {
+        HttpURLConnection h = (HttpURLConnection) new URL(url).openConnection();
+        try {
+            h.setConnectTimeout(20000);
+            h.setReadTimeout(20000);
+            h.setRequestProperty("User-Agent", UA);
+            h.setRequestProperty("Accept", "application/json");
+            if (body != null) {
+                h.setRequestMethod("POST");
+                h.setDoOutput(true);
+                h.setRequestProperty("Content-Type", "application/json");
+                h.setRequestProperty("Referer", "https://leetcode.com/contest/");
+                try (OutputStream o = h.getOutputStream()) {
+                    o.write(body.getBytes(StandardCharsets.UTF_8));
+                }
+            }
+            int code = h.getResponseCode();
+            if (code / 100 != 2) throw new IOException("HTTP " + code);
+            try (InputStream in = h.getInputStream()) {
+                ByteArrayOutputStream b = new ByteArrayOutputStream();
+                byte[] buf = new byte[16384];
+                for (int n; (n = in.read(buf)) > 0; ) b.write(buf, 0, n);
+                return b.toString("UTF-8");
+            }
+        } finally {
+            h.disconnect();
+        }
+    }
+
+    private static String why(Exception e) {
+        if (e instanceof UnknownHostException) return "no internet";
+        String m = e.getMessage();
+        if (m == null || m.isEmpty()) return e.getClass().getSimpleName();
+        return m.length() > 120 ? m.substring(0, 120) : m;
+    }
+
+    /** The contests that ring, soonest first: alarms on, platform on, bell on, alarm time still ahead. */
+    static List<JSONObject> wanted(Context c) {
+        SharedPreferences sp = prefs(c);
+        List<JSONObject> out = new ArrayList<>();
+        if (!sp.getBoolean("on", true)) return out;
+        Set<String> off = strings(sp, "off");
+        Set<String> muted = strings(sp, "muted");
+        JSONArray list = load(c).optJSONArray("list");
+        long now = System.currentTimeMillis();
+        if (list != null) for (int i = 0; i < list.length(); i++) {
+            JSONObject x = list.optJSONObject(i);
+            if (x == null || off.contains(x.optString("platform")) || muted.contains(key(x)) || x.optLong("start") - LEAD <= now) continue;
+            out.add(x);
+        }
+        return out;
+    }
+
+    /** One alarm clock per wanted contest (setting it again moves it); the ones set before and no longer wanted go. */
+    static synchronized void schedule(Context c) {
+        AlarmManager am = c.getSystemService(AlarmManager.class);
+        SharedPreferences sp = prefs(c);
+        Set<String> set = new HashSet<>();
+        for (JSONObject x : wanted(c)) {
+            try {
+                am.setAlarmClock(new AlarmManager.AlarmClockInfo(x.optLong("start") - LEAD, openApp(c)), ring(c, x, "contest"));
+                set.add(key(x));
+            } catch (SecurityException e) {
+                Log.e(TAG, "exact alarms are not allowed", e);
+                break;
+            }
+        }
+        for (String k : strings(sp, "set")) {
+            if (set.contains(k)) continue;
+            PendingIntent pi = PendingIntent.getBroadcast(c, 0, ringIntent(c, k, "contest"), PendingIntent.FLAG_NO_CREATE | PendingIntent.FLAG_IMMUTABLE);
+            if (pi != null) {
+                am.cancel(pi);
+                pi.cancel();
+            }
+        }
+        sp.edit().putString("set", new JSONArray(set).toString()).commit();
+        Log.i(TAG, "alarms set: " + set.size());
+    }
+
+    /** kind: contest (set by schedule), snooze or test. The data URI makes each its own alarm. */
+    private static Intent ringIntent(Context c, String key, String kind) {
+        return new Intent(c, AlarmReceiver.class).setAction(AlarmReceiver.RING).setData(Uri.parse("dsagym://" + kind + "/" + Uri.encode(key)));
+    }
+
+    private static PendingIntent ring(Context c, JSONObject x, String kind) {
+        Intent i = ringIntent(c, key(x), kind).putExtra("contest", x.toString());
+        return PendingIntent.getBroadcast(c, 0, i, PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
+    }
+
+    static PendingIntent openApp(Context c) {
+        Intent i = new Intent(c, MainActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+        return PendingIntent.getActivity(c, 0, i, PendingIntent.FLAG_IMMUTABLE);
+    }
+
+    static void snooze(Context c, JSONObject x) {
+        long at = System.currentTimeMillis() + SNOOZE;
+        c.getSystemService(AlarmManager.class).setAlarmClock(new AlarmManager.AlarmClockInfo(at, openApp(c)), ring(c, x, "snooze"));
+        Log.i(TAG, "snoozed " + key(x) + " to " + hhmm(at));
+    }
+
+    /** A made-up contest whose alarm rings in 10 s, so he hears it and sees the screen. */
+    static void test(Context c) {
+        long at = System.currentTimeMillis() + 10_000L;
+        JSONObject x = contest("test", "test", "Test alarm", at + LEAD, 0, "");
+        c.getSystemService(AlarmManager.class).setAlarmClock(new AlarmManager.AlarmClockInfo(at, openApp(c)), ring(c, x, "test"));
+    }
+}

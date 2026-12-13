@@ -2,6 +2,7 @@ import type React from 'react';
 import {
   AlarmClock, ArrowDown, CircleAlert, CircleCheck, CircleX, FileX, type LucideIcon, TriangleAlert,
 } from './icons';
+import { PLATFORM_PATHS } from './platform-paths';
 
 /** A fact (22px): a topic, a limit, a count. `kind`: `empty` = dashed "nothing here yet", `act` = a 26px chip you can press
  *  (put it on a <button> with className="chip chip-act" instead when it acts). Never carries a status colour: see Verdict. */
@@ -15,7 +16,8 @@ export function Chip({ kind, icon: Icon, className, children, ...rest }: React.C
   );
 }
 
-/** A chip that toggles (filters, pickers): a real button with aria-pressed. Selected = chalk fill. */
+/** A chip that toggles (filters, pickers): a real button with aria-pressed. Selected = chalk fill (the calendar's
+ *  source chips restyle it as tick boxes: `.cal-src` in dashboard.css). */
 export function ToggleChip({ pressed, onChange, icon: Icon, className, children, ...rest }: Omit<React.ComponentProps<'button'>, 'onChange'> & {
   pressed: boolean; onChange(pressed: boolean): void; icon?: LucideIcon;
 }) {
@@ -79,4 +81,20 @@ export function Score({ value }: { value: number | null }) {
       <b className="num">{value === null ? <span className="dash">–</span> : value}</b>
     </span>
   );
+}
+
+/** Preview: marks a problem that comes from LeetCode (its number, and its difficulty when asked). */
+export function LcMark({ num, difficulty }: { num: string; difficulty?: string }) {
+  return (
+    <span className="lc-mark" data-tip={`LeetCode ${num}${difficulty ? ` · ${difficulty}` : ''}`}>
+      <PlatformIcon id="leetcode" /><span className="num">{num}</span>{difficulty && <span className={`lc-diff lc-${difficulty.toLowerCase()}`}>{difficulty}</span>}
+    </span>
+  );
+}
+
+/** Preview: a platform's logo (Simple Icons, CC0) in its own colour; SmartInterviews has no logo there, so a monogram. */
+export function PlatformIcon({ id }: { id: string }) {
+  const d = PLATFORM_PATHS[id];
+  if (!d) return id === 'smartinterviews' ? <span className="pf-icon pf-mono pf-smartinterviews" aria-hidden="true">SI</span> : null;
+  return <svg className={`pf-icon pf-${id}`} viewBox="0 0 24 24" aria-hidden="true"><path d={d} fill="currentColor" /></svg>;
 }
