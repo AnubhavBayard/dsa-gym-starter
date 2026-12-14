@@ -16,13 +16,13 @@ dsa-gym/
 |---|---|
 | Laptop or desktop with **Linux** | Yes. Built and tested on Ubuntu 22.04, 64-bit (Intel/AMD). Other Linux systems with the same tools should work but are not tested. |
 | **Windows** 10 (21H2 or newer) or 11 | Through WSL 2: see [Install on Windows](#install-on-windows-through-wsl-2). Not tested on a Windows PC yet. |
-| macOS | Not yet. |
+| **macOS** with Apple Silicon | Yes: see [Install on macOS](#install-on-macos). Tested on GitHub's macOS 15 machines, not on a personal Mac yet. Intel Macs are not tested. |
 | **Android** phone, 8.1 or newer | Optional: the contest-alarm app, an `.apk` from [Releases](https://github.com/justutsav/dsa-gym-starter/releases/latest). |
 | iPhone | Not available. |
 
 ## What you need
 
-- A Linux laptop, or a Windows 10/11 PC with WSL 2, with internet and about 2 GB of free disk (the app's packages alone are about 400 MB).
+- A Linux laptop, a Mac with Apple Silicon, or a Windows 10/11 PC with WSL 2, with internet and about 2 GB of free disk (the app's packages alone are about 400 MB).
 - An account for one coding agent: **Claude** (Claude Code), **OpenAI** (Codex) or **Google** (Gemini CLI), or instead an
   **OpenRouter** key for Claude Code or Codex (see [OpenRouter](#openrouter-optional)). The coach is built and tested
   with Claude Code.
@@ -119,9 +119,58 @@ in to leetcode.com for Submit.
 
 Your files live inside Ubuntu. In File Explorer they are under `\\wsl$\Ubuntu-22.04\home\<your Ubuntu user>\dsa-gym`.
 
+## Install on macOS
+
+Tested on GitHub's macOS 15 machines (Apple Silicon), not on a personal Mac yet: if a step breaks, open an issue. Open
+Terminal (Cmd+Space, type "Terminal") and paste one block at a time.
+
+**1. Apple's command line tools** (compiler, git, python3). A window asks to install them:
+
+```bash
+xcode-select --install
+```
+
+**2. Homebrew and GCC.** The judge compiles with GCC, as on Linux: with Apple's own compiler `cin` stays slow even after
+`ios::sync_with_stdio(false)`, so time limits would not mean the same.
+
+```bash
+/bin/bash -c "$(curl -fsSL https://raw.githubusercontent.com/Homebrew/install/HEAD/install.sh)"
+```
+
+Run the commands Homebrew prints under "Next steps" (they add `brew` to your PATH), then:
+
+```bash
+brew install gcc
+```
+
+**3. Node.js 20** (through nvm):
+
+```bash
+touch ~/.zshrc
+curl -o- https://raw.githubusercontent.com/nvm-sh/nvm/v0.42.0/install.sh | bash
+export NVM_DIR="$HOME/.nvm" && . "$NVM_DIR/nvm.sh"
+nvm install 20
+nvm alias default 20
+node -v   # should print v20.something
+```
+
+**4. A browser.** Google Chrome, Brave, Edge or Chromium, in Applications. LeetCode Submit reads your LeetCode login
+from Brave or Chrome.
+
+**5. One coding agent, then DSA Gym:** steps 4 and 5 of the Ubuntu install, as written. `npm run install-launcher` puts
+**DSA Gym** in `~/Applications`.
+
+On a Mac:
+- The judge has no memory limit (macOS cannot set one), and its sandbox is Apple's `sandbox-exec`.
+- LeetCode Submit asks for your Mac password, to read the key your browser keeps logins under ("Chrome Safe Storage").
+  "Allow" asks again next time; "Always Allow" stops asking, for any program that asks the same way.
+- The Dock shows Chrome's icon for the app's window.
+- `brew upgrade gcc` needs nothing else: the judge finds the newest `g++` each time the app starts.
+
 ## Start the app
 
 Click **DSA Gym** in the app grid (press the Super key and type "DSA Gym"), or run `~/dsa-gym/app/launcher/gym-launch`.
+On a Mac, open it with Spotlight (Cmd+Space, type "DSA Gym") or Launchpad.
 The first start builds the three seed problems (under a minute).
 
 With Claude Code, the coach pane shows a "trust this folder" question for `gym/` the first time: press Down, then
