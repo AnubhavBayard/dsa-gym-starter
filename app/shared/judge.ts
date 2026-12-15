@@ -99,7 +99,7 @@ function parseDiagnostics(stderr: string, lang: Lang = 'cpp'): Diagnostic[] {
 
 /** Compile `code`. Results are cached by a hash of the code, so Submit right after Run is instant. */
 export function compile(code: string, mode: 'release' | 'sanitize' | 'debug' = 'release', lang: Lang = 'cpp'): CompileResult {
-  if (lang === 'java') return compileJava(code);
+  if (lang === 'java') return compileJava(code, mode === 'debug');
   const t0 = Date.now();
   const flags = LANG[mode];
   const dir = path.join(CACHE, 'bin', sha([compilerVersion(), mode, flags.join(' '), code].join('\0')));
@@ -126,9 +126,10 @@ export function compile(code: string, mode: 'release' | 'sanitize' | 'debug' = '
   return { ...saved, bin, cached: false, ms: Date.now() - t0 };
 }
 
-function compileJava(code: string): CompileResult {
+function compileJava(code: string, debug = false): CompileResult {
   const t0 = Date.now();
-  const dir = path.join(CACHE, 'bin', sha([compilerVersion('java'), JAVA.flags.join(' '), code].join('\0')));
+  const flags = debug ? [...JAVA.flags, '-g'] : JAVA.flags; // -g: local variables for the debugger
+  const dir = path.join(CACHE, 'bin', sha([compilerVersion('java'), flags.join(' '), code].join('\0')));
   const bin = path.join(dir, 'Main.class');
   const resultFile = path.join(dir, 'result.json');
   if (fs.existsSync(resultFile)) {
@@ -137,7 +138,7 @@ function compileJava(code: string): CompileResult {
   }
   fs.mkdirSync(dir, { recursive: true });
   fs.writeFileSync(path.join(dir, SOURCE.java), code);
-  const r = spawnSync(JAVA.compiler, [...JAVA.flags, SOURCE.java], { cwd: dir, encoding: 'utf8', env: ENV, timeout: 60000 });
+  const r = spawnSync(JAVA.compiler, [...flags, SOURCE.java], { cwd: dir, encoding: 'utf8', env: ENV, timeout: 60000 });
   const stderr = r.stderr || String(r.error || '');
   const ok = r.status === 0 && fs.existsSync(bin);
   const saved = { ok, diagnostics: parseDiagnostics(stderr, 'java'), stderr: ok || stderr ? stderr : 'Main.java must declare: public class Main' };

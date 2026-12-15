@@ -172,7 +172,7 @@ export function Practice({ boot, problemId, visible, dataVersion, onOpened, onCh
   const run = useCallback(() => judge('run'), [judge]);
   const submit = useCallback(() => judge('submit'), [judge]);
 
-  // ---- the debugger (shared/debug.ts on the server; C++ only) ----
+  // ---- the debugger (shared/debug.ts on the server: gdb for C++, jdb for Java) ----
   const docKey = p ? `${p.meta.id}:${p.lang}` : '';
   const breakpoints = bps[docKey] ?? [];
   const bpRef = useRef(breakpoints);
@@ -194,7 +194,6 @@ export function Practice({ boot, problemId, visible, dataVersion, onOpened, onCh
     const paused = d.state?.status === 'paused' && !d.running;
     if (a === 'debug' || (a === 'continue' && !paused && !d.running)) {
       if (d.running || paused || busy) return;
-      if (langRef.current !== 'cpp') { toast({ tone: 'error', message: 'The debugger is C++ only for now.' }); return; }
       window.clearTimeout(saveTimer.current);
       pending.current = null; // Debug saves the code itself
       const useCustom = custom.trim() !== '';
@@ -230,7 +229,7 @@ export function Practice({ boot, problemId, visible, dataVersion, onOpened, onCh
     api<{ value: string }>('POST', 'debug/eval', { expr, frame: debugRef.current.state?.frame ?? 0 }).then((r) => r.value), []);
   const debugging = debug.running || debug.state?.status === 'paused';
   const shown = debug.state?.status === 'paused' ? debug.state.frames[debug.state.frame] : undefined;
-  const debugLine = shown?.file === 'main.cpp' ? shown.line : null;
+  const debugLine = shown?.mine ? shown.line : null;
 
   // the debugger's keys also work when the editor does not have focus
   useEffect(() => {
@@ -369,8 +368,8 @@ export function Practice({ boot, problemId, visible, dataVersion, onOpened, onCh
                 <span className="pr-next-label">Next<span className="pr-next-title">: {next.title}</span></span>
               </Button>
             )}
-            <Button icon={Bug} tipKbd="Shift+F9" tip={p.lang !== 'cpp' ? 'The debugger is C++ only for now' : 'Debug: stops at your breakpoints (click the gutter to set one), on the custom input if it has text, else on the first sample'}
-              busy={debug.running && !debug.state} disabled={!!busy || debugging || p.lang !== 'cpp'} onClick={() => debugAction('debug')} data-action="debug">Debug</Button>
+            <Button icon={Bug} tipKbd="Shift+F9" tip="Debug: stops at your breakpoints (click the gutter to set one), on the custom input if it has text, else on the first sample"
+              busy={debug.running && !debug.state} disabled={!!busy || debugging} onClick={() => debugAction('debug')} data-action="debug">Debug</Button>
             <Button icon={Play} kbd="Ctrl+Enter" tipKbd="Ctrl+Enter" tip={meta.source ? 'Run the examples on this laptop' : 'Run on the samples'} busy={busy === 'run'} disabled={!!busy} onClick={run} data-action="run">Run</Button>
             <Button variant={next ? undefined : 'primary'} icon={Send} kbd="Ctrl+Shift+Enter" tipKbd="Ctrl+Shift+Enter" tip={meta.source ? 'Send to LeetCode. Your cout and printf lines are switched off in what is sent: keep them' : total ? `Judge on all ${total} tests` : 'Judge on every test'} busy={busy === 'submit'} disabled={!!busy} onClick={submit} data-action="submit">Submit</Button>
           </div>
