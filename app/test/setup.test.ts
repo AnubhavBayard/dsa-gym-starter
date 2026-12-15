@@ -95,6 +95,8 @@ test('setup answers: empty handles are left out, bad ones and bad commands are r
   assert.equal(checkSetup({ agent: 'claude' }, bin).agentCommand, '');
   assert.throws(() => checkSetup({ agent: 'vim' }, bin), /agent/);
   assert.throws(() => checkSetup({ agent: 'claude', name: 'x'.repeat(61) }, bin), /60/);
+  assert.deepEqual(checkSetup({ agent: 'claude', platforms: { codeforces: 'https://codeforces.com/profile/code_anomaly_10/', leetcode: 'leetcode.com/u/asha_r' } }, bin).platforms,
+    { codeforces: 'code_anomaly_10', leetcode: 'asha_r' }, 'a pasted profile link gives its handle');
   assert.throws(() => checkSetup({ agent: 'claude', platforms: { leetcode: 'a b' } }, bin), /LeetCode/);
   assert.throws(() => checkSetup({ agent: 'claude', platforms: { leetcode: 'a/../b' } }, bin), /LeetCode/);
   assert.throws(() => checkSetup({ agent: 'other', agentCommand: '' }, bin), /Command/);
