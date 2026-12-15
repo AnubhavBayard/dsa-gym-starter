@@ -5,6 +5,7 @@ import { execFile } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { promisify } from 'node:util';
+import { type Contest, endsAt, loadContests } from './contests';
 import { APP_DIR, LcFn, Meta, P, PROBLEM_ID, Source, allTopics, isoLocal, listProblems, loadConfig, loadTaxonomy, writeFileAtomic, writeJson } from './store';
 
 export class LcError extends Error {}
@@ -340,8 +341,42 @@ async function login() {
 }
 
 /** Sends `path` with his login, then polls LeetCode's check endpoint until the verdict is in. */
+// ---- no submissions to a live contest ---------------------------------------
+
+const contestSlugs = new Map<string, string[]>(); // a contest's problem slugs, once read
+async function readContestProblems(contest: string): Promise<string[]> {
+  const info = await http('GET', `https://leetcode.com/contest/api/info/${contest}/`, { Referer: `https://leetcode.com/contest/${contest}/` });
+  if (!Array.isArray(info?.questions)) fail('no problem list');
+  return info.questions.map((q: { title_slug?: string }) => String(q.title_slug));
+}
+
+/**
+ * The live LeetCode contest that has this problem, else null. The gym never sends code for a contest problem while its
+ * contest runs (owner, 2026-12-15): a contest is his own work. Fails closed: a live contest whose problem list cannot
+ * be read blocks every LeetCode problem until it ends.
+ */
+export async function liveContestOf(slug: string, now = Date.now(), contests: Contest[] = loadContests().list,
+  problemsOf: (contest: string) => Promise<string[]> = readContestProblems): Promise<string | null> {
+  for (const c of contests) {
+    if (c.platform !== 'leetcode' || Date.parse(c.start) > now || endsAt(c) <= now) continue;
+    let slugs = contestSlugs.get(c.id);
+    if (!slugs) {
+      try {
+        slugs = await problemsOf(c.id);
+        contestSlugs.set(c.id, slugs);
+      } catch {
+        return c.name; // unreadable: treat it as this problem's contest
+      }
+    }
+    if (slugs.includes(slug)) return c.name;
+  }
+  return null;
+}
+
 async function judgeOnLeetCode(source: Source, endpoint: 'interpret_solution' | 'submit', body: Record<string, unknown>) {
   if (!source.questionId) fail('This problem was imported before LeetCode Run existed: run `gym add-leetcode ' + source.slug + '` again.');
+  const contest = await liveContestOf(source.slug);
+  if (contest) fail(`${contest} is live and this may be one of its problems: the gym sends no code to LeetCode for it until the contest ends. Submit it on leetcode.com yourself.`);
   const c = await login();
   const h = {
     Cookie: `LEETCODE_SESSION=${c.LEETCODE_SESSION}; csrftoken=${c.csrftoken}`, 'x-csrftoken': c.csrftoken,
