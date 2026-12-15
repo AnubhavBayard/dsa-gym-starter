@@ -99,6 +99,13 @@ test('setup answers: empty handles are left out, bad ones and bad commands are r
   assert.equal(checkSetup({ agent: 'claude' }, bin).agentCommand, '');
   assert.throws(() => checkSetup({ agent: 'vim' }, bin), /agent/);
   assert.throws(() => checkSetup({ agent: 'claude', name: 'x'.repeat(61) }, bin), /60/);
+  assert.deepEqual(checkSetup({ agent: 'claude', platforms: { codeforces: 'https://codeforces.com/profile/code_anomaly_10/', leetcode: 'leetcode.com/u/asha_r' } }, bin).platforms,
+    { codeforces: 'code_anomaly_10', leetcode: 'asha_r' }, 'a pasted profile link gives its handle');
+  assert.deepEqual(checkSetup({ agent: 'claude', platforms: { leetcode: 'https://leetcode.com/u/asha_r/submissions/', codechef: 'https://www.codechef.com/users/asha?tab=x' } }, bin).platforms,
+    { leetcode: 'asha_r', codechef: 'asha' }, 'the handle, not the last part of the link');
+  for (const link of ['https://codeforces.com/profile/', 'https://leetcode.com/']) {
+    assert.throws(() => checkSetup({ agent: 'claude', platforms: { leetcode: link } }, bin), /LeetCode/, `${link} names nobody`);
+  }
   assert.throws(() => checkSetup({ agent: 'claude', platforms: { leetcode: 'a b' } }, bin), /LeetCode/);
   assert.throws(() => checkSetup({ agent: 'claude', platforms: { leetcode: 'a/../b' } }, bin), /LeetCode/);
   assert.throws(() => checkSetup({ agent: 'other', agentCommand: '' }, bin), /Command/);

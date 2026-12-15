@@ -35,8 +35,10 @@ export function checkSetup(body: any, pathVar: string): SetupAnswers {
   const platforms: Record<string, string> = {};
   for (const { id, name: label } of PLATFORMS) {
     const raw = body?.platforms?.[id];
-    const handle = typeof raw === 'string' ? raw.trim() : '';
+    let handle = typeof raw === 'string' ? raw.trim() : '';
     if (!handle) continue;
+    // A pasted profile link (codeforces.com/profile/<handle>/, leetcode.com/u/<handle>/...) gives the handle in it; any other link is refused below.
+    handle = /^(?:https?:\/\/)?(?:[\w-]+\.)+[a-z]+\/(?:profile|u|users)\/([^/?#]+)/i.exec(handle)?.[1] ?? handle;
     if (!HANDLE.test(handle)) throw new Error(`${label}: a handle is letters, digits and . _ - @, up to 64`);
     platforms[id] = handle;
   }
