@@ -19,7 +19,7 @@ export interface SetupInfo {
   platforms: { id: string; name: string; handle: string }[];
   agents: { id: string; name: string; installed: boolean | null; install: string | null; note: string | null }[];
   openrouter: { set: boolean; hint: string }; openrouterModel: string;
-  phoneUrl: string | null;
+  phoneUrl: string | null; phoneFiles: { version: string; apk: string; ipa: string };
 }
 
 function Copyable({ text }: { text: string }) {
@@ -189,7 +189,7 @@ export function SetupForm({ info, first, onSaved, onCancel }: { info: SetupInfo;
         {secs.some((s) => s.id === 'phone') && (
           <section className="setup-sec" data-section="phone" hidden={sec !== 'phone'}>
             {head('phone')}
-            {info.phoneUrl && <PhoneApp url={info.phoneUrl} fold />}
+            {info.phoneUrl && <PhoneApp url={info.phoneUrl} files={info.phoneFiles} fold />}
             <b className="setup-sub">Browser extensions</b><Extensions />
           </section>
         )}

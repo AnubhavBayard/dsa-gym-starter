@@ -5,7 +5,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
-import { appVersion, checkForUpdate, compareVersions, installUpdate, repoSlug, updateState } from '../shared/updates';
+import { appVersion, checkForUpdate, compareVersions, installUpdate, phoneFiles, repoSlug, updateState } from '../shared/updates';
 
 test('versions compare part by part, as numbers', () => {
   assert.equal(compareVersions('0.1.0', '0.1.0'), 0);
@@ -43,6 +43,19 @@ test('a newer release shows; an equal or older one does not', async () => {
   assert.equal(updateState().latest, null, 'older version: no card');
   await at('v1.2.3; rm -rf x'); // not a tag: ignored, the last good answer stays
   assert.equal(updateState().latest, null);
+  delete process.env.GYM_UPDATE_URL;
+});
+
+test('the phone app\'s files come from the latest release, whatever this app\'s version; only https ones', async () => {
+  const asset = (name: string, url = `https://example.com/${name}`) => ({ name, browser_download_url: url });
+  const read = async (assets?: unknown) => {
+    process.env.GYM_UPDATE_URL = `data:application/json,${encodeURIComponent(JSON.stringify({ tag_name: 'v0.0.2', assets }))}`;
+    await checkForUpdate();
+    return phoneFiles();
+  };
+  assert.deepEqual(await read([asset('notes.txt'), asset('a.apk'), asset('a.ipa')]), { version: '0.0.2', apk: 'https://example.com/a.apk', ipa: 'https://example.com/a.ipa' });
+  assert.deepEqual(await read([asset('a.apk', 'http://example.com/a.apk'), asset('a.ipa', 'javascript:alert(1)')]), { version: '0.0.2', apk: '', ipa: '' });
+  assert.deepEqual(await read(), { version: '0.0.2', apk: '', ipa: '' }, 'a release with no files');
   delete process.env.GYM_UPDATE_URL;
 });
 

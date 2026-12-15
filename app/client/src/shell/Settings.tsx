@@ -91,8 +91,8 @@ export function SettingsBody({ reviews, onReviews, side, onSide, close, onProfil
   // whether the app hears the Competitive Companion extension, asked each time the tab is opened
   const [heard, setHeard] = useState<CompanionStatus | undefined>(companion);
   useEffect(() => { if (tab === 'extensions') api<CompanionStatus>('GET', 'companion').then(setHeard, () => {}); }, [tab]);
-  const [phoneUrl, setPhoneUrl] = useState<string | null>(); // undefined until asked: the tab is there from the start
-  useEffect(() => { api<SetupInfo>('GET', 'setup').then((i) => setPhoneUrl(i.phoneUrl), () => {}); }, []);
+  const [setup, setSetup] = useState<SetupInfo>(); // undefined until asked: the Phone tab is there from the start
+  useEffect(() => { api<SetupInfo>('GET', 'setup').then(setSetup, () => {}); }, []);
   const [on, setOn] = useState(reviews);
   const [left, setLeft] = useState(side === 'left'); // a copy, as `on` is: the dialog keeps the props it opened with
   const [noSplash, setNoSplash] = useStored(SPLASH_OFF, false, (v) => typeof v === 'boolean');
@@ -102,7 +102,7 @@ export function SettingsBody({ reviews, onReviews, side, onSide, close, onProfil
   ];
   return (
     <div className="set-body">
-      <Tabs<Tab> value={tab} onChange={setTab} label="Settings sections" items={TABS.filter((t) => t.id !== 'phone' || phoneUrl !== null).map((t) => ({ id: t.id, label: <><t.icon aria-hidden="true" />{t.label}</> }))} />
+      <Tabs<Tab> value={tab} onChange={setTab} label="Settings sections" items={TABS.filter((t) => t.id !== 'phone' || setup?.phoneUrl !== null).map((t) => ({ id: t.id, label: <><t.icon aria-hidden="true" />{t.label}</> }))} />
       <div className="set-pane" data-tab="general" hidden={tab !== 'general'}>
         <h3 className="set-h">Coach</h3>
         <Switch checked={on} onChange={(v) => { setOn(v); onReviews(v); }} tip="The coach reviews every submission">Auto-review</Switch>
@@ -122,7 +122,7 @@ export function SettingsBody({ reviews, onReviews, side, onSide, close, onProfil
         setHeard((h) => h && { ...h, off: !on });
         api('POST', 'settings', { companion: on }).then(() => {}, (e) => { setHeard((h) => h && { ...h, off: on }); toast({ tone: 'error', message: `Could not change that: ${e.message}` }); });
       }} /></div>
-      <div className="set-pane" data-tab="phone" hidden={tab !== 'phone'}>{phoneUrl && <PhoneApp url={phoneUrl} />}</div>
+      <div className="set-pane" data-tab="phone" hidden={tab !== 'phone'}>{setup?.phoneUrl && <PhoneApp url={setup.phoneUrl} files={setup.phoneFiles} />}</div>
       <div className="set-pane" data-tab="keys" hidden={tab !== 'keys'}>
         <dl className="keys-list">{keys.map(([what, combo]) => <div key={what}><dt>{what}</dt><dd><Keys combo={combo} /></dd></div>)}</dl>
       </div>

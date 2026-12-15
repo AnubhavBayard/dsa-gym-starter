@@ -87,10 +87,17 @@
 /* Phone: the QR code has room */
 .setup-phone-row { display: grid; grid-template-columns: 148px minmax(0, 1fr); gap: 18px; align-items: start; }
 .setup-qr { width: 148px; height: 148px; border-radius: var(--r-control); display: block; }
-.setup-no-qr { display: grid; place-content: center; justify-items: center; gap: 8px; padding: 12px; border: 1px dashed var(--line-strong); color: var(--text-2); font-size: var(--fs-label); text-align: center; }
-.setup-no-qr .lucide { width: 28px; height: 28px; }
+/* the iPhone's file, where Android has the code: a button the size of it */
+.setup-get { display: grid; place-content: center; justify-items: center; gap: 2px; padding: 8px; border: 1px solid var(--line-strong); background: var(--raised); text-align: center; transition: background var(--t-fast); }
+.setup-get:hover { background: var(--hover); }
+.setup-get .lucide { width: 28px; height: 28px; margin-bottom: 8px; }
+.setup-get span { color: var(--text-3); font-size: var(--fs-meta); }
+.setup-gets { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 2px; }
 .setup-phone-text { display: grid; gap: 6px; align-content: center; justify-items: start; }
 .setup-steps { margin: 4px 0 0; padding-left: 18px; display: grid; gap: 5px; color: var(--text-2); font-size: var(--fs-label); }
+/* a link inside a sentence has to look like one (base.css strips every link) */
+:is(.setup-steps, .setup-note) a { color: var(--text); text-decoration: underline; text-decoration-color: var(--text-3); text-underline-offset: 2px; }
+:is(.setup-steps, .setup-note) a:hover { text-decoration-color: currentColor; }
 
 /* ---- the Profile dialog: tabs over a pane of one height, so switching tabs never moves the dialog ---- */
 dialog.dialog:has(.setup-form) { width: 680px; max-width: 94vw; }

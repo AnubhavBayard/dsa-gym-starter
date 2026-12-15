@@ -6,6 +6,7 @@ import path from 'node:path';
 import { after, before, test } from 'node:test';
 import WebSocket from 'ws';
 import { APP_DIR, GYM_DIR } from '../shared/store';
+import { appVersion } from '../shared/updates';
 
 const PORT = 4600 + Math.floor(Math.random() * 300);
 const BASE = `http://127.0.0.1:${PORT}`;
@@ -13,6 +14,8 @@ const P1 = 'p0001-find-in-sorted';
 let server: ChildProcess;
 let token = '';
 let cookie = '';
+// GitHub's answer about the latest release, and the phone app's file in it: the server asks nobody outside
+const RELEASE = `data:application/json,${encodeURIComponent(JSON.stringify({ tag_name: `v${appVersion()}`, assets: [{ name: 'x.ipa', browser_download_url: 'data:application/zip,the%20app' }] }))}`;
 
 const req = (method: string, p: string, body?: unknown, headers: Record<string, string> = {}) =>
   fetch(BASE + p, {
@@ -37,7 +40,7 @@ const wsStatus = (headers: Record<string, string>) =>
 
 before(async () => {
   server = spawn(process.execPath, [path.join(APP_DIR, 'dist', 'server', 'index.js')], {
-    env: { ...process.env, GYM_DIR, GYM_PORT: String(PORT), GYM_NO_COACH: '1', GYM_NO_SYNC: '' }, // its outside/sync route is checked below
+    env: { ...process.env, GYM_DIR, GYM_PORT: String(PORT), GYM_NO_COACH: '1', GYM_NO_SYNC: '', GYM_UPDATE_URL: RELEASE }, // its outside/sync route is checked below
     stdio: ['ignore', 'pipe', 'inherit'],
   });
   token = await new Promise<string>((resolve, reject) => {
@@ -97,6 +100,15 @@ test('the page and its assets are served locally with a CSP', async () => {
   const asset = /src="(\/assets\/[^"]+\.js)"/.exec(html)![1];
   assert.equal((await req('GET', asset)).status, 200);
   assert.equal((await req('GET', '/../../etc/passwd')).headers.get('content-type'), 'text/html; charset=utf-8');
+});
+
+test('the phone app\'s file downloads through this server; nothing but the listed files does', async () => {
+  const r = await req('GET', '/api/download/ipa');
+  assert.equal(r.status, 200);
+  assert.equal(r.headers.get('content-disposition'), 'attachment', 'saved, never shown in place of the app');
+  assert.equal(await r.text(), 'the app');
+  for (const p of ['apk', 'constructor', 'https:%2F%2Fexample.com']) assert.equal((await req('GET', `/api/download/${p}`)).status, 404, p);
+  assert.equal((await req('GET', '/api/download/ipa', undefined, { cookie: '' })).status, 403);
 });
 
 test('end to end: open, autosave, run, wrong submit, reveal, locked solution, AC, unlocked', async () => {

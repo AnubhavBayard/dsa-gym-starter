@@ -4,6 +4,8 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import http from 'node:http';
 import path from 'node:path';
+import { Readable } from 'node:stream';
+import { pipeline } from 'node:stream/promises';
 import { WebSocketServer, WebSocket } from 'ws';
 import { backupCommit } from '../launcher/backup';
 import { buildSeedProblems, initGym } from '../launcher/init';
@@ -18,7 +20,7 @@ import { lcCompileText, lcProgram, notBuilt, unsupported } from '../shared/leetc
 import { parseLearnings } from '../shared/learnings';
 import { loadContests, syncContests } from '../shared/contests';
 import { syncOutside } from '../shared/outside';
-import { startUpdateChecks, updateBusy, updateRoutes } from '../shared/updates';
+import { phoneFiles, startUpdateChecks, updateBusy, updateRoutes } from '../shared/updates';
 import { NoteConflict, checkDoc, parseNotes, deleteNotes, listNoteTopics, readNotes, writeNotes, addQuestion, readAllNotes, NOTE_IMAGE_MAX, noteImageFile, saveNoteImage } from '../shared/notes';
 import { ADVICE_LOCK_MS, adviceStamp, adviceView, hideAdvice, listAdvice, restoreAdvice, setAdvicePinned } from '../shared/advice';
 import { CardError } from '../shared/cardstate';
@@ -483,6 +485,15 @@ const routes: [string, RegExp, Handler][] = [
   }],
 ];
 
+/** Files the Phone tab saves without leaving the window (GET /api/download/<key>). They come through this server because a
+ *  link to another site opens in his browser (client/src/shell/desktop.ts), and here an error page would replace the app. */
+const DOWNLOADS = new Map<string, () => string>([
+  ['ipa', () => phoneFiles().ipa],
+  // Sideloadly's own installers, as its page links them (2026-12-16): they put an .ipa on an iPhone
+  ['sideloadly-windows', () => 'https://sideloadly.io/SideloadlySetup64.exe'],
+  ['sideloadly-mac', () => 'https://sideloadly.io/SideloadlySetup.dmg'],
+]);
+
 /** The bytes of a request, for an image: the JSON routes stop at 2 MiB of text. */
 function readBytes(req: http.IncomingMessage, max: number): Promise<Buffer> {
   return new Promise((resolve, reject) => {
@@ -526,6 +537,18 @@ async function handleApi(req: http.IncomingMessage, res: http.ServerResponse, pa
       if (!found) return send(404, { error: 'no such image' });
       res.writeHead(200, { 'content-type': found.type, 'cache-control': 'private, max-age=3600', 'x-content-type-options': 'nosniff' });
       return void res.end(found.data);
+    }
+    const dl = /^\/api\/download\/([\w-]+)$/.exec(pathname);
+    if (dl && req.method === 'GET') {
+      const url = DOWNLOADS.get(dl[1])?.();
+      if (!url || (NO_SYNC && !url.startsWith('data:'))) return send(404, { error: 'no such file' }); // a server under test fetches nothing
+      const r = await fetch(url);
+      if (!r.ok || !r.body) return send(502, { error: `${new URL(url).hostname} answered HTTP ${r.status}` });
+      const size = r.headers.get('content-length');
+      // no file name here: the link's `download` attribute has it
+      res.writeHead(200, { 'content-type': 'application/octet-stream', 'content-disposition': 'attachment', 'cache-control': 'no-store', ...(size && !r.headers.get('content-encoding') && { 'content-length': size }) });
+      inFlight++; // a restart waits for it
+      return void pipeline(Readable.fromWeb(r.body as any), res).catch(() => {}).finally(() => { inFlight--; }); // cancelled or cut off: the browser says so
     }
     for (const [method, re, handler] of routes) {
       const m = re.exec(pathname);

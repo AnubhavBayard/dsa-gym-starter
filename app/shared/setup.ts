@@ -3,7 +3,7 @@
 import { AGENTS, isAgentId, onPath, splitArgv } from './agent';
 import { KEY_SHAPE, MODEL_SHAPE, keyHint, saveOpenRouterKey } from './openrouter';
 import { PLATFORMS } from './outside';
-import { repoSlug } from './updates';
+import { phoneFiles, repoSlug } from './updates';
 import { loadConfig, P, readJson, writeJson, type AgentId } from './store';
 
 const HANDLE = /^[\w.\-@]{1,64}$/;
@@ -83,7 +83,8 @@ export function setupInfo(pathVar: string) {
     agentCommand: c.agentCommand,
     openrouter: keyHint(), // never the key itself
     openrouterModel: c.openrouterModel,
-    phoneUrl: repoSlug() ? `https://github.com/${repoSlug()}/releases/latest` : null, // the phone app's .apk and .ipa
+    phoneUrl: repoSlug() ? `https://github.com/${repoSlug()}/releases/latest` : null, // the phone app's page, when its files are not known
+    phoneFiles: phoneFiles(),
     platforms: PLATFORMS.map(({ id, name }) => ({ id, name, handle: typeof c.platforms[id] === 'string' ? c.platforms[id] : '' })),
     agents: AGENTS.map((a) => ({
       id: a.id,

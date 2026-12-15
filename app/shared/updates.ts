@@ -7,7 +7,8 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { APP_DIR } from './store';
 
-export interface Release { version: string; tag: string; notes: string; url: string }
+/** apk, ipa: the phone app's files in that release, '' when it has none */
+export interface Release { version: string; tag: string; notes: string; url: string; apk: string; ipa: string }
 export interface InstallState {
   running: boolean;
   step: string; // what is being done now, or the step that failed
@@ -53,7 +54,11 @@ export async function checkForUpdate(): Promise<Release | null> {
     const j: any = await r.json();
     const tag = String(j?.tag_name ?? '');
     if (!TAG.test(tag)) return latest; // only vX.Y.Z goes near git
-    latest = { version: tag.slice(1), tag, notes: String(j.body ?? '').slice(0, 2000), url: /^https:\/\//.test(j.html_url) ? j.html_url : '' };
+    const file = (ext: string) => {
+      const u = String((Array.isArray(j.assets) ? j.assets : []).find((a: any) => String(a?.name).endsWith(ext))?.browser_download_url);
+      return /^(https:\/\/|data:)/.test(u) ? u : ''; // data: in tests
+    };
+    latest = { version: tag.slice(1), tag, notes: String(j.body ?? '').slice(0, 2000), url: /^https:\/\//.test(j.html_url) ? j.html_url : '', apk: file('.apk'), ipa: file('.ipa') };
   } catch {
     /* offline or a bad answer: try again at the next check */
   }
@@ -73,6 +78,9 @@ export function updateState() {
   const show = latest && (compareVersions(latest.version, current) > 0 || install.done === 'ok');
   return { current, latest: show ? latest : null, install };
 }
+
+/** The phone app's files in the latest release, newer than this app or not; '' until the release was read. */
+export const phoneFiles = () => ({ version: latest?.version ?? '', apk: latest?.apk ?? '', ipa: latest?.ipa ?? '' });
 
 /** True while an install runs: the server must not restart on the half-built app (server/index.ts watchForUpdate). */
 export const updateBusy = () => install.running;
