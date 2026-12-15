@@ -175,3 +175,26 @@
 .work.is-side > .divider { width: auto; height: auto; }
 .work.is-side .io-3, .work.is-side .io-2 { grid-template-columns: minmax(0, 1fr); }
 .work.is-side .console-tools { flex-wrap: wrap; }
+
+/* ---- the debugger: gutter breakpoints, the paused line, the console's Debug tab ---- */
+.editor-host .bp-glyph { cursor: pointer; }
+.editor-host .bp-glyph::before { content: ""; display: block; width: 10px; height: 10px; margin: 5px 0 0 4px; border-radius: 50%; background: var(--wa); }
+.editor-host .debug-line { background: rgba(134, 183, 245, 0.16); }
+.editor-host .debug-arrow::after { content: ""; display: block; width: 0; height: 0; margin: 5px 0 0 6px; border: 5px solid transparent; border-left: 7px solid var(--tk-kw); }
+.debug { display: flex; flex-direction: column; min-height: 0; overflow: hidden; }
+.debug-bar { display: flex; align-items: center; gap: 4px; padding: 0 10px 8px; min-width: 0; }
+.debug-status { display: inline-flex; align-items: center; gap: 6px; margin-left: 8px; min-width: 0; color: var(--text-2); font-size: var(--fs-label); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.debug-status.is-bad, .debug-vars li.is-bad { color: var(--wa); }
+.debug-body { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.4fr) minmax(0, 1fr); gap: 8px; padding: 0 10px 10px; min-height: 0; overflow: auto; align-items: start; }
+.debug-col { min-width: 0; border-radius: var(--r-control); background: var(--code-bg); border: 1px solid var(--line); padding-bottom: 6px; }
+.debug-col pre { margin: 0; padding: 4px 10px 6px; font-size: var(--fs-code); line-height: 20px; overflow-x: auto; }
+.debug-frames, .debug-vars { list-style: none; margin: 0; padding: 4px 6px; font-family: var(--mono); font-size: var(--fs-code); line-height: 20px; }
+.debug-frames button { display: flex; gap: 8px; width: 100%; padding: 0 4px; border: 0; border-radius: var(--r-cell); background: none; color: var(--text); font: inherit; text-align: left; cursor: pointer; }
+.debug-frames button:hover:not(:disabled) { background: var(--hover); }
+.debug-frames button.is-on { background: var(--raised); }
+.debug-func { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.debug-loc { margin-left: auto; color: var(--text-3); white-space: nowrap; }
+.debug-vars li { padding: 0 4px; white-space: pre-wrap; word-break: break-word; }
+.debug-name { color: var(--tk-kw); }
+.debug-eval { display: block; width: calc(100% - 12px); margin: 4px 6px; padding: 4px 8px; border: 1px solid var(--line-strong); border-radius: var(--r-cell); background: var(--surface); color: var(--text); font: var(--fs-code) var(--mono); }
+.debug-eval:focus-visible { outline: 2px solid var(--accent); outline-offset: 0; }

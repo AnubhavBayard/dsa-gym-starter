@@ -14,6 +14,7 @@ export const LANG = {
   compiler: () => loadConfig().paths.gpp || 'g++',
   release: ['-std=c++17', '-O2', '-Wall', '-Wextra', '-Wshadow'],
   sanitize: ['-std=c++17', '-O1', '-g', '-fsanitize=address,undefined', '-fno-omit-frame-pointer'],
+  debug: ['-std=c++17', '-O0', '-g'], // the debugger (shared/debug.ts): every line and variable kept
   pchHeader: 'bits/stdc++.h',
 };
 
@@ -97,7 +98,7 @@ function parseDiagnostics(stderr: string, lang: Lang = 'cpp'): Diagnostic[] {
 }
 
 /** Compile `code`. Results are cached by a hash of the code, so Submit right after Run is instant. */
-export function compile(code: string, mode: 'release' | 'sanitize' = 'release', lang: Lang = 'cpp'): CompileResult {
+export function compile(code: string, mode: 'release' | 'sanitize' | 'debug' = 'release', lang: Lang = 'cpp'): CompileResult {
   if (lang === 'java') return compileJava(code);
   const t0 = Date.now();
   const flags = LANG[mode];
@@ -162,7 +163,7 @@ export interface Limits {
 }
 
 let bwrapOk: boolean | null = null;
-function haveBwrap(): boolean {
+export function haveBwrap(): boolean {
   if (bwrapOk === null) {
     const r = spawnSync('bwrap', ['--ro-bind', '/', '/', '--unshare-net', '--die-with-parent', 'true']);
     bwrapOk = r.status === 0;
