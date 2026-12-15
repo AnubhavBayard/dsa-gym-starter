@@ -1,5 +1,6 @@
-// The debugger: one gdb session (machine interface, MI2) on a -O0 -g build of his C++, in the same sandbox as the judge.
-// Breakpoints, continue, step over / into / out, pause, the call stack, each frame's variables, and an expression box.
+// The debugger: one session at a time, in the same sandbox as the judge. C++: gdb's machine interface (MI2) on a -O0 -g
+// build. Java: jdb on a javac -g build, attached to the JVM over JDWP. Breakpoints, continue, step over / into / out,
+// pause, the call stack, each frame's variables, and an expression box.
 import { spawn, type ChildProcess } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -69,60 +70,115 @@ const clip = (s: string, n: number) => (s.length > n ? s.slice(0, n) + ' …' : 
 
 // ---- the session -------------------------------------------------------------
 
-export interface DebugFrame { level: number; func: string; file: string; line: number }
+export interface DebugFrame { level: number; func: string; file: string; line: number; mine: boolean } // mine: in his main.cpp / Main.java
 export interface DebugVar { name: string; value: string; arg: boolean }
 export interface DebugState {
   status: 'paused' | 'exited';
-  // why it stopped: breakpoint, step, finish, pause, signal (a crash, paused on its line), exited
+  // why it stopped: breakpoint, step, finish, pause, signal (a crash or an uncaught exception, paused on its line), exited
   reason: 'breakpoint' | 'step' | 'finish' | 'pause' | 'signal' | 'exited';
-  signal?: string; // "SIGSEGV, Segmentation fault"
+  signal?: string; // "SIGSEGV, Segmentation fault", "java.lang.ArrayIndexOutOfBoundsException"
   exitCode?: number | null;
-  returned?: string; // Step out: what the function returned
+  returned?: string; // C++ Step out: what the function returned
   frames: DebugFrame[]; // [0] is where it stopped
-  frame: number; // the frame shown: the innermost one in his main.cpp
+  frame: number; // the frame shown: the innermost one in his file
   vars: DebugVar[]; // the shown frame's arguments and locals
   stdout: string;
   stderr: string;
 }
 
 export type DebugAction = 'continue' | 'next' | 'step' | 'finish';
-const EXEC: Record<DebugAction, string> = { continue: '-exec-continue', next: '-exec-next', step: '-exec-step', finish: '-exec-finish' };
 const OUTPUT_LIMIT = 8 * 1024 * 1024; // bytes his program may write (RLIMIT_FSIZE: past it, SIGXFSZ)
 const IDLE_MS = 30 * 60 * 1000; // a forgotten session goes after half an hour
 
-class Session {
-  private proc: ChildProcess;
+/** A debugger process in the sandbox, its idle timer, and his program's output files. */
+abstract class Session {
+  protected proc: ChildProcess;
+  private idle: NodeJS.Timeout | null = null;
+  busy = false; // a run or a step is under way
+  dead = false;
+
+  constructor(cmd: string[], readonly work: string) {
+    // his program inherits the file-size cap: the debuggers write no files themselves
+    cmd = ['prlimit', `--fsize=${OUTPUT_LIMIT}`, '--', ...cmd];
+    // the judge's sandbox, plus its own /proc: gdb writes breakpoints through /proc/<pid>/mem, which --ro-bind / leaves read-only
+    if (haveBwrap()) cmd.unshift('bwrap', '--ro-bind', '/', '/', '--unshare-pid', '--proc', '/proc', '--dev', '/dev', '--bind', work, work, '--chdir', work, '--unshare-net', '--die-with-parent', '--');
+    this.proc = spawn(cmd[0], cmd.slice(1), { cwd: work, detached: true, stdio: ['pipe', 'pipe', 'pipe'] });
+    this.proc.stdout!.setEncoding('utf8');
+    this.proc.stdout!.on('data', (d: string) => this.onData(d));
+    this.proc.stderr!.on('data', () => {});
+    this.proc.on('close', () => this.gone());
+    this.proc.on('error', () => this.gone());
+    this.touch();
+  }
+
+  protected abstract onData(d: string): void;
+  abstract start(lines: number[]): Promise<DebugState>;
+  abstract step(action: DebugAction, lines: number[]): Promise<DebugState>;
+  abstract vars(frame: number): Promise<DebugVar[]>;
+  abstract evaluate(expr: string, frame: number): Promise<string>;
+  abstract interrupt(): void;
+
+  protected gone() {
+    if (this.dead) return;
+    this.dead = true;
+    if (this.idle) clearTimeout(this.idle);
+  }
+
+  touch() {
+    if (this.idle) clearTimeout(this.idle);
+    this.idle = setTimeout(() => this.kill(), IDLE_MS);
+    this.idle.unref();
+  }
+
+  protected output(file: string) {
+    try {
+      const s = fs.readFileSync(path.join(this.work, file), 'utf8');
+      return s.length > 20000 ? '…' + s.slice(-20000) : s;
+    } catch {
+      return '';
+    }
+  }
+
+  protected base() {
+    return { frames: [] as DebugFrame[], frame: 0, vars: [] as DebugVar[], stdout: this.output('out.txt'), stderr: this.output('err.txt') };
+  }
+
+  kill() {
+    if (!this.dead) {
+      try {
+        process.kill(-this.proc.pid!, 'SIGKILL'); // the debugger, the sandbox and his program
+      } catch {
+        /* already gone */
+      }
+      this.gone();
+    }
+    fs.rmSync(this.work, { recursive: true, force: true });
+  }
+}
+
+// ---- C++: gdb ------------------------------------------------------------------
+
+const GDB_EXEC: Record<DebugAction, string> = { continue: '-exec-continue', next: '-exec-next', step: '-exec-step', finish: '-exec-finish' };
+
+class Gdb extends Session {
   private buf = '';
   private next = 1;
   private replies = new Map<number, { resolve(r: MiRecord): void; reject(e: Error): void }>();
   private onStop: ((r: MiRecord) => void) | null = null;
   private bps = new Map<number, string>(); // his line -> gdb's breakpoint number
-  private idle: NodeJS.Timeout | null = null;
-  busy = false; // a run or a step is under way
-  dead = false;
-  last: DebugState | null = null;
 
-  constructor(bin: string, readonly work: string) {
-    const gdb = ['gdb', '--interpreter=mi2', '--nx', '-q', bin];
-    // his program inherits the file-size cap: gdb writes no files itself
-    const cmd = ['prlimit', `--fsize=${OUTPUT_LIMIT}`, '--', ...gdb];
-    // the judge's sandbox, plus its own /proc: gdb writes breakpoints through /proc/<pid>/mem, which --ro-bind / leaves read-only
-    if (haveBwrap()) cmd.unshift('bwrap', '--ro-bind', '/', '/', '--unshare-pid', '--proc', '/proc', '--dev', '/dev', '--bind', work, work, '--chdir', work, '--unshare-net', '--die-with-parent', '--');
-    this.proc = spawn(cmd[0], cmd.slice(1), { cwd: work, detached: true, stdio: ['pipe', 'pipe', 'pipe'] });
-    this.proc.stdout!.setEncoding('utf8');
-    this.proc.stdout!.on('data', (d: string) => {
-      this.buf += d;
-      let at;
-      while ((at = this.buf.indexOf('\n')) >= 0) {
-        const line = this.buf.slice(0, at).replace(/\r$/, '');
-        this.buf = this.buf.slice(at + 1);
-        this.onLine(line);
-      }
-    });
-    this.proc.stderr!.on('data', () => {});
-    this.proc.on('close', () => this.gone());
-    this.proc.on('error', () => this.gone());
-    this.touch();
+  constructor(bin: string, work: string) {
+    super(['gdb', '--interpreter=mi2', '--nx', '-q', bin], work);
+  }
+
+  protected onData(d: string) {
+    this.buf += d;
+    let at;
+    while ((at = this.buf.indexOf('\n')) >= 0) {
+      const line = this.buf.slice(0, at).replace(/\r$/, '');
+      this.buf = this.buf.slice(at + 1);
+      this.onLine(line);
+    }
   }
 
   private onLine(line: string) {
@@ -140,23 +196,16 @@ class Session {
     }
   }
 
-  private gone() {
+  protected gone() {
     if (this.dead) return;
-    this.dead = true;
-    if (this.idle) clearTimeout(this.idle);
+    super.gone();
     for (const w of this.replies.values()) w.reject(new Error('the debugger stopped'));
     this.replies.clear();
     this.onStop?.({ kind: '*', cls: 'stopped', data: { reason: 'exited' } });
     this.onStop = null;
   }
 
-  touch() {
-    if (this.idle) clearTimeout(this.idle);
-    this.idle = setTimeout(() => this.kill(), IDLE_MS);
-    this.idle.unref();
-  }
-
-  cmd(text: string): Promise<MiRecord> {
+  private cmd(text: string): Promise<MiRecord> {
     if (this.dead) return Promise.reject(new Error('the debugger stopped'));
     const token = this.next++;
     return new Promise((resolve, reject) => {
@@ -166,7 +215,7 @@ class Session {
   }
 
   /** An exec command (run, continue, a step): resolves at the next *stopped. */
-  async exec(text: string): Promise<MiRecord> {
+  private async exec(text: string): Promise<MiRecord> {
     const stopped = new Promise<MiRecord>((resolve) => { this.onStop = resolve; });
     try {
       await this.cmd(text);
@@ -178,7 +227,7 @@ class Session {
   }
 
   /** Make gdb's breakpoints the lines he has marked. A line with no code moves to the next line that has some (gdb's rule). */
-  async setBreakpoints(lines: number[]) {
+  private async setBreakpoints(lines: number[]) {
     const want = new Set(lines);
     for (const [line, n] of this.bps) {
       if (!want.has(line)) {
@@ -194,6 +243,22 @@ class Session {
     }
   }
 
+  async start(lines: number[]) {
+    await this.cmd('-gdb-set mi-async on'); // Pause needs gdb to take commands while his program runs
+    await this.cmd('-gdb-set print elements 200');
+    // Step into goes into his functions, never into the standard library or the LeetCode driver's helpers
+    await this.cmd(`-interpreter-exec console ${quote('skip -rfu ^(std|__gnu_cxx|__cxx|gym_lc)::')}`);
+    await this.setBreakpoints(lines);
+    await this.cmd('-exec-arguments < in.txt > out.txt 2> err.txt');
+    return this.state(await this.exec('-exec-run'));
+  }
+
+  async step(action: DebugAction, lines: number[]) {
+    await this.setBreakpoints(lines);
+    // an error (Step out of main(), say) leaves the session paused where it was
+    return this.state(await this.exec(GDB_EXEC[action]));
+  }
+
   async vars(frame: number): Promise<DebugVar[]> {
     const r = await this.cmd(`-stack-list-variables --thread 1 --frame ${frame} --all-values`);
     return ((r.data.variables ?? []) as { name: string; value?: string; arg?: string }[])
@@ -205,57 +270,227 @@ class Session {
     return clip(String(r.data.value ?? ''), 4000);
   }
 
-  private output(file: string) {
-    try {
-      const s = fs.readFileSync(path.join(this.work, file), 'utf8');
-      return s.length > 20000 ? '…' + s.slice(-20000) : s;
-    } catch {
-      return '';
-    }
-  }
-
   /** The state after a *stopped record: where, why, the stack, and the shown frame's variables. */
-  async state(stop: MiRecord): Promise<DebugState> {
+  private async state(stop: MiRecord): Promise<DebugState> {
     const d = stop.data as { [key: string]: string };
-    const base = { frames: [], frame: 0, vars: [], stdout: this.output('out.txt'), stderr: this.output('err.txt') };
+    const base = this.base();
     if (d.reason?.startsWith('exited') || this.dead) {
       const signal = d.reason === 'exited-signalled' ? `${d['signal-name']}, ${d['signal-meaning']}` : undefined;
       const exitCode = d.reason === 'exited-normally' ? 0 : d['exit-code'] ? parseInt(d['exit-code'], 8) : null; // MI gives the code in octal
       this.kill();
-      return (this.last = { ...base, status: 'exited', reason: 'exited', signal, exitCode });
+      return { ...base, status: 'exited', reason: 'exited', signal, exitCode };
     }
     const r = await this.cmd('-stack-list-frames');
     // the debug build maps its folder to ".", so gdb names his file ./main.cpp
-    const frames = ((r.data.stack ?? []) as { level: string; func?: string; file?: string; line?: string }[])
-      .map((f) => ({ level: Number(f.level), func: f.func ?? '??', file: (f.file ?? '').replace(/^\.\//, ''), line: Number(f.line ?? 0) }));
-    const frame = Math.max(0, frames.findIndex((f) => f.file === 'main.cpp'));
+    const frames = ((r.data.stack ?? []) as { level: string; func?: string; file?: string; line?: string }[]).map((f) => {
+      const file = (f.file ?? '').replace(/^\.\//, '');
+      return { level: Number(f.level), func: f.func ?? '??', file, line: Number(f.line ?? 0), mine: file === 'main.cpp' };
+    });
+    const frame = Math.max(0, frames.findIndex((f) => f.mine));
     const reason = d.reason === 'breakpoint-hit' ? 'breakpoint'
       : d.reason === 'function-finished' ? 'finish'
       : d.reason === 'signal-received' ? (d['signal-name'] === 'SIGINT' ? 'pause' : 'signal')
       : 'step';
-    return (this.last = {
+    return {
       ...base, status: 'paused', reason, frames, frame, vars: frames.length ? await this.vars(frame) : [],
       ...(reason === 'signal' ? { signal: `${d['signal-name']}, ${d['signal-meaning']}` } : {}),
       ...(d['return-value'] !== undefined ? { returned: clip(d['return-value'], 4000) } : {}),
-    });
+    };
   }
 
   interrupt() {
     if (!this.dead) this.proc.stdin!.write('-exec-interrupt\n');
   }
+}
 
-  kill() {
-    if (!this.dead) {
-      try {
-        process.kill(-this.proc.pid!, 'SIGKILL'); // gdb, the sandbox and his program
-      } catch {
-        /* already gone */
-      }
-      this.gone();
+// ---- Java: jdb -------------------------------------------------------------------
+
+// jdb is a console: each command is answered by text and then a prompt ("main[1] " with a current thread, "> " without).
+// Its answers come asynchronously, so a command is sent only once the last one's prompt is back.
+const PROMPT = /(?:^|\n)(?:\S+\[\d+\]|>) $/;
+const EVENT = /(Breakpoint hit:|Step completed:|Exception occurred:)([^\n]*)\n[\s\S]*\n\S+\[\d+\] $/;
+const JDB_EXEC: Record<DebugAction, string> = { continue: 'cont', next: 'next', step: 'step', finish: 'step up' };
+
+export function parseJdbVars(text: string): DebugVar[] {
+  const out: DebugVar[] = [];
+  let arg = false;
+  for (const line of text.split('\n')) {
+    if (/^Method arguments:/.test(line)) arg = true;
+    else if (/^Local variables:/.test(line)) arg = false;
+    else {
+      const m = /^(\w+) = (.*)$/.exec(line.trim());
+      if (m) out.push({ name: m[1], value: m[2], arg });
     }
-    fs.rmSync(this.work, { recursive: true, force: true });
+  }
+  return out;
+}
+
+export function parseJdbFrames(text: string): DebugFrame[] {
+  return [...text.matchAll(/\[(\d+)\] (\S+) \(([^:)]*)(?::([\d,]+))?\)/g)].map((m) => ({
+    level: Number(m[1]) - 1, func: m[2], file: m[3], line: Number((m[4] ?? '0').replace(/,/g, '')), mine: m[3] === 'Main.java',
+  }));
+}
+
+class Jdb extends Session {
+  private out = '';
+  private waiter: { test(s: string): boolean; resolve(s: string): void } | null = null;
+  private bps = new Set<number>();
+  private at = 0; // jdb's current frame
+  private pausing = false; // Pause sent: the waiting step answers once every thread is suspended
+  private suspended = false; // paused by Pause (not by an event): Resume is jdb's `resume`
+
+  constructor(classDir: string, work: string) {
+    // the JVM waits for the go file, so it connects only once jdb listens; jdb learns of the exit through `exit.txt`
+    fs.writeFileSync(path.join(work, 'run.sh'), [
+      '( until [ -e go ]; do sleep 0.02; done',
+      `  java -XX:-UsePerfData -Xss256m -agentlib:jdwp=transport=dt_socket,server=n,suspend=y,address=127.0.0.1:$1 -cp ${quoteSh(classDir)} Main < in.txt > out.txt 2> err.txt`,
+      '  echo $? > exit.txt ) &',
+      'exec jdb -listen $1',
+      '',
+    ].join('\n'));
+    // in the sandbox the network is its own, so any port is free; outside it, a random high one
+    super(['sh', 'run.sh', String(haveBwrap() ? 5005 : 20000 + Math.floor(Math.random() * 30000))], work);
+  }
+
+  protected onData(d: string) {
+    this.out += d;
+    if (this.waiter?.test(this.out)) {
+      const w = this.waiter;
+      this.waiter = null;
+      const text = this.out;
+      this.out = '';
+      w.resolve(text);
+    }
+  }
+
+  protected gone() {
+    if (this.dead) return;
+    super.gone();
+    const w = this.waiter;
+    this.waiter = null;
+    w?.resolve(this.out);
+  }
+
+  /** Wait until the output so far passes `test` (or the session ends); `ms`: give up then and take what came. */
+  private until(test: (s: string) => boolean, ms = 0): Promise<string> {
+    return new Promise((resolve) => {
+      if (this.dead) return resolve('');
+      let timer: NodeJS.Timeout | undefined;
+      const done = (s: string) => { clearTimeout(timer); resolve(s); };
+      this.waiter = { test, resolve: done };
+      if (ms) timer = setTimeout(() => { if (this.waiter?.resolve === done) { this.waiter = null; const s = this.out; this.out = ''; done(s); } }, ms);
+      if (test(this.out)) this.onData('');
+    });
+  }
+
+  /** One command and its answer, prompt dropped. */
+  private async cmd(text: string, quiet = false): Promise<string> {
+    if (this.dead) throw new Error('the debugger stopped');
+    this.out = '';
+    this.proc.stdin!.write(text + '\n');
+    // an answer is text then a prompt; a command that answers nothing gets half a second
+    const s = await this.until((o) => PROMPT.test(o) && o.replace(/(?:\S+\[\d+\]|>) /g, '').trim() !== '', quiet ? 200 : 10000);
+    return s.replace(/(?:^|\n)(?:\S+\[\d+\]|>) /g, '\n').trim();
+  }
+
+  private async setBreakpoints(lines: number[]) {
+    const want = new Set(lines);
+    for (const line of this.bps) if (!want.has(line)) { this.bps.delete(line); await this.cmd(`clear Main:${line}`); }
+    for (const line of want) if (!this.bps.has(line)) { this.bps.add(line); await this.cmd(`stop at Main:${line}`); }
+  }
+
+  async start(lines: number[]) {
+    await this.until((o) => /Listening at address/.test(o), 15000);
+    fs.writeFileSync(path.join(this.work, 'go'), '');
+    // "VM Started: > " comes first; jdb takes commands for the suspended JVM only once the thread prompt follows
+    const hello = await this.until((o) => /VM Started:[\s\S]*\n\S+\[\d+\] $/.test(o), 15000);
+    if (!/VM Started/.test(hello)) throw new Error('The JVM did not start under the debugger.');
+    await this.setBreakpoints(lines);
+    return this.exec('cont');
+  }
+
+  async step(action: DebugAction, lines: number[]) {
+    await this.setBreakpoints(lines);
+    if (action === 'continue' && this.suspended) {
+      this.suspended = false;
+      return this.exec('resume');
+    }
+    this.suspended = false;
+    return this.exec(JDB_EXEC[action]);
+  }
+
+  /** Run until the next event (breakpoint, step, uncaught exception), a Pause, or the end. */
+  private async exec(text: string): Promise<DebugState> {
+    this.out = '';
+    this.proc.stdin!.write(text + '\n');
+    const s = await this.until((o) => EVENT.test(o) || /The application exited/.test(o) || (this.pausing && /All threads suspended/.test(o)));
+    this.at = 0;
+    if (this.pausing) {
+      this.pausing = false;
+      this.suspended = true;
+      const threads = await this.cmd('threads');
+      const main = /\(java\.lang\.Thread\)(\d+)\s+main\s/.exec(threads)?.[1] ?? '1';
+      await this.cmd(`thread ${main}`, true);
+      return this.state('pause');
+    }
+    const ev = EVENT.exec(s);
+    if (!ev) {
+      await this.until(() => this.dead, 3000); // jdb ends with the program; exit.txt is written just before
+      const code = parseInt(this.output('exit.txt'), 10);
+      const base = this.base(); // before kill(), which deletes the files
+      this.kill();
+      return { ...base, status: 'exited', reason: 'exited', exitCode: Number.isNaN(code) ? null : code };
+    }
+    if (ev[1] === 'Exception occurred:') return this.state('signal', /^\s*(\S+)/.exec(ev[2])?.[1]);
+    return this.state(ev[1] === 'Breakpoint hit:' ? 'breakpoint' : text === 'step up' ? 'finish' : 'step');
+  }
+
+  private async goTo(frame: number) {
+    if (frame > this.at) await this.cmd(`up ${frame - this.at}`, true); // answers with a bare prompt
+    else if (frame < this.at) await this.cmd(`down ${this.at - frame}`, true);
+    this.at = frame;
+  }
+
+  private async state(reason: DebugState['reason'], signal?: string): Promise<DebugState> {
+    const frames = parseJdbFrames(await this.cmd('where'));
+    const frame = Math.max(0, frames.findIndex((f) => f.mine));
+    return { ...this.base(), status: 'paused', reason, frames, frame, vars: frames.length ? await this.vars(frame) : [], ...(signal ? { signal } : {}) };
+  }
+
+  async vars(frame: number): Promise<DebugVar[]> {
+    await this.goTo(frame);
+    const vars = parseJdbVars(await this.cmd('locals'));
+    // jdb shows an array or an object as "instance of int[3] (id=759)": its contents read better. An array or his own
+    // class: dump (elements, fields); a java.util collection or a java.lang box: print (calls toString); a Scanner and
+    // the like: left as it is
+    for (const v of vars) {
+      const cls = /^instance of ([\w.$]+)(\[\d+\])?/.exec(v.value);
+      if (!cls) continue;
+      const dump = !!cls[2] || !cls[1].includes('.');
+      if (!dump && (!/^java\.(util|lang)\./.test(cls[1]) || /Scanner|Reader|Stream|Random/.test(cls[1]))) continue;
+      const r = await this.cmd(`${dump ? 'dump' : 'print'} ${v.name}`);
+      const m = /^\S+ = ([\s\S]*)$/.exec(r.trim());
+      if (m && !/Exception/.test(r)) v.value = m[1].replace(/\s*\n\s*/g, ' ').replace(/^\{ /, '{').replace(/ \}$/, '}');
+    }
+    return vars.map((v) => ({ ...v, value: clip(v.value, 4000) }));
+  }
+
+  async evaluate(expr: string, frame: number): Promise<string> {
+    await this.goTo(frame);
+    const r = await this.cmd(`print ${expr}`);
+    const err = /(?:Exception|Error)[^\n:]*: ([^\n]*)/.exec(r);
+    if (err) throw new Error(err[1]);
+    return clip(r.slice(r.indexOf(' = ') + 3), 4000);
+  }
+
+  interrupt() {
+    if (this.dead) return;
+    this.pausing = true;
+    this.proc.stdin!.write('suspend\n');
   }
 }
+
+const quoteSh = (s: string) => `'${s.replace(/'/g, `'\\''`)}'`;
 
 // ---- one session at a time -------------------------------------------------
 
@@ -267,21 +502,16 @@ function current(): Session {
   return session;
 }
 
-/** Start his program (a binary built with compile(code, 'debug')) under gdb, with `input` on stdin, stopping at `lines`. */
+/** Start his program under the debugger, with `input` on stdin, stopping at `lines`. `bin`: a binary built with
+ *  compile(code, 'debug'), or its Main.class (compile(code, 'debug', 'java')). */
 export async function debugStart(bin: string, input: string, lines: number[]): Promise<DebugState> {
   debugStop();
   const work = fs.mkdtempSync(path.join(os.tmpdir(), 'gym-debug-'));
   fs.writeFileSync(path.join(work, 'in.txt'), input);
-  const s = (session = new Session(bin, work));
+  const s = (session = bin.endsWith('.class') ? new Jdb(path.dirname(bin), work) : new Gdb(bin, work));
   s.busy = true;
   try {
-    await s.cmd('-gdb-set mi-async on'); // Pause needs gdb to take commands while his program runs
-    await s.cmd('-gdb-set print elements 200');
-    // Step into goes into his functions, never into the standard library or the LeetCode driver's helpers
-    await s.cmd(`-interpreter-exec console ${quote('skip -rfu ^(std|__gnu_cxx|__cxx|gym_lc)::')}`);
-    await s.setBreakpoints(lines);
-    await s.cmd('-exec-arguments < in.txt > out.txt 2> err.txt');
-    return await s.state(await s.exec('-exec-run'));
+    return await s.start(lines);
   } catch (e) {
     s.kill();
     throw e;
@@ -296,9 +526,7 @@ export async function debugStep(action: DebugAction, lines: number[]): Promise<D
   if (s.busy) throw new Error('The program is running: pause it first.');
   s.busy = true;
   try {
-    await s.setBreakpoints(lines);
-    // an error (Step out of main(), say) leaves the session paused where it was
-    return await s.state(await s.exec(EXEC[action]));
+    return await s.step(action, lines);
   } finally {
     s.busy = false;
   }

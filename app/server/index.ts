@@ -283,17 +283,16 @@ const routes: [string, RegExp, Handler][] = [
       throw new HttpError(403, 'The solution is locked until you solve the problem or give up.');
     }
   }],
-  // the debugger (shared/debug.ts): C++ only, one session at a time
+  // the debugger (shared/debug.ts): gdb for C++, jdb for Java, one session at a time
   ['POST', /^\/api\/debug\/start\/([^/]+)$/, async (m, body) => {
     const meta = readyMeta(m[1]);
     const code = requireCode(body);
     const lang = asLang(body.lang);
-    if (lang !== 'cpp') throw new HttpError(400, 'The debugger is C++ only for now.');
     const lc = meta.checker === 'leetcode';
     const why = lc ? unsupported(meta) : null;
     if (why) throw new HttpError(400, notBuilt(why));
     saveCode(m[1], code, lang);
-    const c = compile(lc ? lcProgram(meta, code) : code, 'debug');
+    const c = compile(lc ? lcProgram(meta, code) : code, 'debug', lang);
     if (!c.ok) return { compiled: false, diagnostics: c.diagnostics, compileOutput: lc ? lcCompileText(c.stderr) : c.stderr };
     const input = typeof body.input === 'string' ? body.input.slice(0, 1024 * 1024) : '';
     return { compiled: true, diagnostics: c.diagnostics, state: await debugStart(c.bin, input, debugLines(body.breakpoints)) };

@@ -5,7 +5,7 @@ import { Button, IconButton } from '../../ui';
 import { ArrowDownToLine, ArrowUpFromLine, Bug, Loader, Pause, Play, Redo2, Square } from '../../ui/icons';
 import type { DebugKey } from './Editor';
 
-export interface DebugFrame { level: number; func: string; file: string; line: number }
+export interface DebugFrame { level: number; func: string; file: string; line: number; mine: boolean } // mine: in his main.cpp / Main.java
 export interface DebugVar { name: string; value: string; arg: boolean }
 export interface DebugState {
   status: 'paused' | 'exited';
