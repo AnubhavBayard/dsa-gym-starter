@@ -112,9 +112,6 @@
 .editor { display: flex; flex-direction: column; min-height: 0; overflow: hidden; }
 .editor-bar { display: flex; align-items: center; gap: 8px; height: 44px; padding: 0 8px 0 14px; border-bottom: 1px solid var(--line); flex: none; }
 .editor-bar > .lucide { color: var(--text-3); }
-.lang-pick { font: inherit; font-weight: 700; color: inherit; background: transparent; border: 1px solid transparent; border-radius: 4px; padding: 2px 4px; cursor: pointer; }
-.lang-pick:hover:not(:disabled), .lang-pick:focus-visible { border-color: var(--line); }
-.lang-pick:disabled { cursor: default; opacity: 1; }
 .saved { display: inline-flex; align-items: center; gap: 6px; color: var(--text-3); font-size: var(--fs-label); }
 .saved.is-error { color: var(--wa); }
 .editor-wrap { flex: 1; min-height: 0; position: relative; background: var(--code-bg); border-radius: 0 0 var(--r-panel) var(--r-panel); overflow: hidden; }
