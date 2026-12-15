@@ -26,7 +26,7 @@ import { coachEnv } from './coach';
 import { MAX_TABS, parseHandover, type TabsApi } from './tabs';
 import {
   APP_DIR, GYM_DIR, P, localDay, listProblems, listTests, loadConfig, loadEvents, loadMeta, loadState,
-  loadSubmissions, loadTaxonomy, readCode, readJson, writeJson,
+  asLang, codeLang, loadSubmissions, loadTaxonomy, readCode, readJson, writeJson,
 } from '../shared/store';
 
 const config = loadConfig();
@@ -159,7 +159,9 @@ function problemPayload(id: string) {
     samples: listTests(id)
       .filter((t) => t.sample)
       .map((t) => ({ name: t.name, input: fs.readFileSync(t.inFile, 'utf8'), output: fs.readFileSync(t.outFile, 'utf8') })),
+    lang: codeLang(id),
     code: readCode(id),
+    codes: { cpp: readCode(id, 'cpp'), java: readCode(id, 'java') },
     openedAt: firstOpened(id),
     solved,
     solutionViewed: solutionViewed(id),
@@ -236,24 +238,24 @@ const routes: [string, RegExp, Handler][] = [
   }],
   ['PUT', /^\/api\/code\/([^/]+)$/, (m, body) => {
     readyMeta(m[1]);
-    saveCode(m[1], requireCode(body));
+    saveCode(m[1], requireCode(body), asLang(body.lang));
     return { ok: true };
   }],
   ['POST', /^\/api\/run\/([^/]+)$/, async (m, body) => {
     readyMeta(m[1]);
     const custom = typeof body.customInput === 'string' ? body.customInput.slice(0, 1024 * 1024) : undefined;
-    const r = await runSamples(m[1], requireCode(body), custom);
+    const r = await runSamples(m[1], requireCode(body), custom, asLang(body.lang));
     return { ...publicResult(r), inputs: r.inputs, custom: r.custom, notice: r.notice };
   }],
   ['POST', /^\/api\/submit\/([^/]+)$/, async (m, body) => {
     readyMeta(m[1]);
-    const { submission, result } = await submit(m[1], requireCode(body));
+    const { submission, result } = await submit(m[1], requireCode(body), asLang(body.lang));
     if (loadConfig().coachReviews) coach.request('review', `/gym-review ${submission.n}`);
     return { ...publicResult(result), n: submission.n, inputs: result.inputs, lc: result.lc && { runtime: result.lc.runtime, runtimePercentile: result.lc.runtimePercentile } };
   }],
   ['GET', /^\/api\/submission\/(\d+)$/, (m) => {
     const s = findSubmission(Number(m[1]));
-    return { submission: { ...s, firstFail: null }, code: fs.readFileSync(path.join(GYM_DIR, s.code), 'utf8'), diagnostics: loadDetail(s.problem, s.n)?.diagnostics ?? [] };
+    return { submission: { ...s, firstFail: null }, code: fs.readFileSync(path.join(GYM_DIR, s.code), 'utf8'), lang: asLang(path.extname(s.code).slice(1)), diagnostics: loadDetail(s.problem, s.n)?.diagnostics ?? [] };
   }],
   ['POST', /^\/api\/reveal\/(\d+)$/, (m) => revealFailingTest(Number(m[1]))],
   ['POST', /^\/api\/giveup\/([^/]+)$/, (m) => {

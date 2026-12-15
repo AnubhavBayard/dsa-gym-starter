@@ -12,6 +12,7 @@ export function loadMonaco(): Promise<Monaco> {
   loading ??= Promise.all([
     import('monaco-editor/editor/editor.api'),
     import('monaco-editor/languages/definitions/cpp/register'),
+    import('monaco-editor/languages/definitions/java/register'), // a Java submission in the Submissions tab
   ]).then(([monaco]) => {
     monaco.editor.defineTheme('gym', {
       base: 'vs-dark',

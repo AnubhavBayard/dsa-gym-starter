@@ -8,7 +8,7 @@ import { buildSeedProblems, initGym } from '../launcher/init';
 import { openProblem, revealFailingTest, runSamples, submit } from '../shared/actions';
 import { compile, judge, outputsMatch } from '../shared/judge';
 import { buildProblem, newProblem } from '../shared/problems';
-import { APP_DIR, GYM_DIR, P, loadEvents, loadMeta, loadMistakes, loadState, loadSubmissions } from '../shared/store';
+import { APP_DIR, GYM_DIR, P, codeLang, loadEvents, loadMeta, loadMistakes, loadState, loadSubmissions, readCode } from '../shared/store';
 
 const P1 = 'p0001-find-in-sorted';
 const SEEDS = [P1, 'p0002-first-and-last-sorted', 'p0003-count-in-sorted'];
@@ -304,4 +304,73 @@ test('gym trace runs one C++ file of the gym under the judge and prints what it 
   const outside = gym('trace', path.join(APP_DIR, 'test', 'fixtures', 'stub-coach.js'));
   assert.equal(outside.status, 2);
   assert.match(outside.stderr, /a \.cpp file inside the gym/);
+});
+
+// ---- Java ------------------------------------------------------------------
+
+const javaBody = (inner: string) => `import java.util.*;
+import java.io.*;
+
+public class Main {
+    public static void main(String[] args) throws IOException {
+        StreamTokenizer in = new StreamTokenizer(new BufferedReader(new InputStreamReader(System.in)));
+        in.nextToken(); int n = (int) in.nval;
+        in.nextToken(); int q = (int) in.nval;
+        int[] arr = new int[n];
+        for (int i = 0; i < n; i++) { in.nextToken(); arr[i] = (int) in.nval; }
+        StringBuilder out = new StringBuilder();
+${inner}
+        System.out.print(out);
+    }
+}
+`;
+
+const JAVA_AC = javaBody(`        while (q-- > 0) {
+            in.nextToken(); int x = (int) in.nval;
+            int lo = 0, hi = n - 1, ans = -1;
+            while (lo <= hi) {
+                int mid = lo + (hi - lo) / 2;
+                if (arr[mid] == x) { ans = mid; break; }
+                else if (arr[mid] < x) lo = mid + 1;
+                else hi = mid - 1;
+            }
+            out.append(ans).append('\\n');
+        }`);
+
+test('Java: AC, WA, RE with a stack trace, CE with a marker', async () => {
+  const ac = await judge(P1, JAVA_AC, 'all', 'java');
+  assert.equal(ac.verdict, 'AC', JSON.stringify(ac.tests.find((t) => t.status !== 'pass')));
+  assert.equal(ac.passed, 12);
+
+  const wa = await judge(P1, javaBody('        while (q-- > 0) out.append("-1\\n");'), 'all', 'java');
+  assert.equal(wa.verdict, 'WA');
+
+  const re = await judge(P1, javaBody('        out.append(arr[n]);'), 'samples', 'java');
+  assert.equal(re.verdict, 'RE');
+  assert.match(re.tests[0].stderr!, /ArrayIndexOutOfBoundsException[\s\S]*Main\.java:\d+/);
+
+  const ce = await judge(P1, javaBody('        int y = "x";'), 'samples', 'java');
+  assert.equal(ce.verdict, 'CE');
+  assert.equal(ce.diagnostics[0].line, 12);
+  assert.equal(ce.diagnostics[0].severity, 'error');
+  assert.ok(ce.diagnostics[0].col > 1);
+
+  const misnamed = compile('class Solution { public static void main(String[] a) {} }', 'release', 'java');
+  assert.equal(misnamed.ok, false);
+  assert.match(misnamed.stderr, /public class Main/);
+});
+
+test('Java: memory limit caps the heap; Submit keeps Main.java and a .java snapshot', async () => {
+  const mle = await judge(P1, javaBody('        long[] big = new long[134217728]; out.append(big[n - 1]);'), 'samples', 'java');
+  assert.equal(mle.verdict, 'RE');
+  assert.match(mle.tests[0].stderr!, /OutOfMemoryError/);
+
+  openProblem(P1);
+  const { submission } = await submit(P1, JAVA_AC, 'java');
+  assert.equal(submission.verdict, 'AC');
+  assert.match(submission.code, /\.java$/);
+  assert.equal(fs.readFileSync(P.workspace(P1, 'java'), 'utf8'), JAVA_AC);
+  assert.equal(codeLang(P1), 'java');
+  assert.equal(readCode(P1), JAVA_AC);
+  assert.equal(loadState().codePath, path.join('workspace', P1, 'Main.java'));
 });
