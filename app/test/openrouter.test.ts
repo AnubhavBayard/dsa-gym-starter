@@ -68,7 +68,7 @@ test('openrouter: with a key, Claude Code and Codex get OpenRouter; without one,
   const plain = coachEnv();
   assert.equal(plain.ANTHROPIC_BASE_URL, process.env.ANTHROPIC_BASE_URL);
   assert.equal(plain.OPENROUTER_API_KEY, process.env.OPENROUTER_API_KEY);
-  assert.deepEqual(agentLaunch(loadConfig(), false).args, []);
+  assert.deepEqual(agentLaunch(loadConfig(), false).args, ['-c', 'check_for_update_on_startup=false']);
 
   saveOpenRouterKey(KEY);
   const env = coachEnv();

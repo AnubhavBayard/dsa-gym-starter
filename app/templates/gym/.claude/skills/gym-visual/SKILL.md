@@ -1,6 +1,6 @@
 ---
 name: gym-visual
-description: Draw something for the student in the Visuals tab, a walk-through of code he steps through, an array with moving pointers, bits, a grid or DP table, a quick question, numbers as bars. Use when he asks to see, trace or visualise something, when a "why" needs more than a six-row table or is about positions that move, and for the trace in gym-teach.
+description: Draw something for the student in the Visuals tab, the problem's real objects moved by his code (Tower of Hanoi disks, jugs, a robot), a walk-through he steps through or plays, an array with moving pointers, bits, a grid or DP table, a tree, a graph, a linked list, a quick question, numbers as bars, a plan as a roadmap. Use when he asks to see, trace or visualise something, or for a roadmap, when a "why" needs more than a six-row table or is about positions that move, and for the trace in gym-teach.
 argument-hint: "<what to show>"
 ---
 
@@ -8,19 +8,32 @@ argument-hint: "<what to show>"
 
 What to show: `$ARGUMENTS`
 
-A drawing is a fenced block whose language is `visual`, inside a markdown file of the gym. The app draws it wherever he reads that file. He steps through it himself: nothing plays.
+A drawing is a fenced block whose language is `visual`, inside a markdown file of the gym. The app draws it wherever he reads that file. He steps through it himself, or presses Play.
 
-1. Decide the one thing he should see, and the smallest input that shows it: an array of at most 8 cells, 3 to 12 steps. One idea per drawing.
+1. Decide the one thing he should see, and the smallest input that shows it: an array of at most 8 cells, 3 to 16 steps. One idea per drawing. Then ask: what would he draw on paper for this problem? That is the picture. Tower of Hanoi is three pegs and disks, not a table of n, from and to: see "The problem's own world".
 2. Check what you may show. A drawing may show only what chat may say (CLAUDE.md: "Rules that don't bend", "What you give him is recorded", "How you teach").
    - A problem he has not solved: the drawing is a hint. Take its level from the `gym-hint` skill and record it with `gym log-hint <problem> <level>`. Level 1 is the input with one `Quiz` and no approach. Level 2 is the approach moving on a sample, with no code. Never the code of the answer.
    - Its inputs come from the problem's samples. Never an input only the hidden tests have, and never a word about what they check.
    - His own code, or the example you are teaching: all of it may be shown, with its lines.
 3. Take every value from a run, not from your head. Write the code with one printed line per step as `visuals/src/<key>.cpp`. For his code that is a copy of `workspace/<id>/main.cpp` with the prints added: never edit `workspace/`. Then run `gym trace visuals/src/<key>.cpp --input <file>` (leave `--input` out when it reads nothing) and copy the values from what it prints. One wrong number in a picture teaches him the wrong thing.
    No run is needed for `Bits` (the app works out the binary digits from the number) or for a single state he can check at a glance.
-4. For the first drawing of a session, run `gym visual-help`. It prints every component with its arguments, the marks, the limits and three examples. Do not guess a component or an argument.
+4. For the first drawing of a session, run `gym visual-help`. It prints every component with its arguments, the marks, the limits and an example of each kind. Do not guess a component or an argument.
 5. Write `visuals/<key>.md` (lower case and dashes: `binary-search-lo-hi.md`). The first line is `# <what it shows>`: that is the card's title, and with one drawing in the file it is the only title he sees, so make it say what the picture shows. Then at most one line of text, then the block. One subject per file. To improve a drawing, rewrite its file: he sees it change at once.
 6. Run `gym check-visual visuals/<key>.md`. Fix what it reports and run it again until it prints OK. A drawing with a mistake is not drawn at all: he sees "The coach drew this one wrong" in its place.
 7. In chat, one line that says where it is and what to do with it, never its content: "Drew it: Visuals tab, Binary search step by step. Before step 3, guess where hi goes." End with at most that one question.
+
+## The problem's own world
+
+"Visualise this" means: show him the thing itself, moved by the code. A row of variables per line is a dry run, and he can do that on paper.
+
+- Things you could point at (disks, jugs, people, coins, a robot, houses, intervals on a line): `Scene`. Put what never moves in `ground` (pegs, floor, walls), defined once. Give what moves an `id` and keep it in every step: it slides to its new place, and a jug's water resizes. `over: true` for something lifted off a pile.
+- The code walks an array, a grid, a tree, a graph or a list: that part is the world already. A board (N queens, a maze) is a `Grid`.
+- A recursion: add `Calls` beside the world, so he sees which call moved the disk. Name the parameters in each call (`hanoi(n=2, a=A, b=C, c=B)`): the same names hold other values one call deeper, and that is the hard part. For Tower of Hanoi: `Scene`, `Calls`, and `code` with the line lit.
+- His code: draw what HIS code does, not what right code would do. If it makes an illegal move or stops early, the picture shows exactly that, with the wrong thing marked `bad`, and the caption says what happened.
+- One step per thing that happens in the world (a disk moves), not per line of code. The caption says why this move now: "Disk 3 is free: it goes to C".
+- A large run does not fit: take the smallest input that shows the idea (3 disks, 7 moves).
+
+Let the trace program print the steps: it knows every position, you would miscount. In `visuals/src/<key>.cpp` keep the state (which disk is on which peg), and at each move print one whole `sN = Step(...)` line with the positions computed from that state. Then build the drawing from that output and run `gym check-visual`. `gym visual-help` ends with a Tower of Hanoi example.
 
 ## What makes a drawing good
 
@@ -28,9 +41,27 @@ A drawing is a fenced block whose language is `visual`, inside a markdown file o
 - Every step shows the same parts in the same order, so only what changed moves. Define the array once (`a = [1, 3, 4]`) and use it in every step. Give two arrays in one step different labels.
 - A caption says what just happened and why, in at most 12 words. The marks mean the same everywhere: `now` the cell this step is about, `ref` the cells it reads or compares with, `good` a match or the answer, `bad` a mismatch, `off` out of play (a thrown-away half, never a value that just changed). In a still picture `now` marks the one cell your label is about.
 - `Steps` with `code` and `line` when the point is how the code runs. Without them when the point is the idea.
+- Play stops at a step that has a `Quiz`, so he answers first. One or two in a walk-through, not one in every step.
 - Make him think before he sees: put a `Quiz` in the step before the move ("a[5] is 8. Where does hi go?") so he predicts and Next shows the answer, or one `Quiz` under a still picture. Each wrong option is a mistake he could really make, and its `whyNot` line names that mistake without giving the answer.
-- `Compare` needs its `note`: where the numbers come from (computed, measured or modelled), as "Numbers" in CLAUDE.md says.
+- `Compare` needs its `note`: where the numbers come from (computed, measured or modelled), as "Numbers" in CLAUDE.md says, with the day for a measured one ("measured: gym stats, 14 Dec"): the bars stay as you wrote them. A mastery or a score runs to 100: give `of` as 100, or the largest one fills the bar and looks finished.
 - At most two `Ask` buttons, each a question he is likely to have next.
+
+## A plan is a Roadmap
+
+When he asks what comes next, or you agree on an order of topics, draw one `Roadmap`, never `Steps`: he sees the whole path at once. Each `Stage` names its gym problems by id (`"p0001-find-in-sorted"`); the app draws each with its live state, and the stage he is at moves on by itself as he solves. So write no state and no count in a title, and do not redraw the plan when he solves something, only when the plan changes. A stage whose problems do not exist yet names none and says so in its `note`. Give every stage a `note`: why now, or what is new in it.
+
+## Trees, graphs and linked lists
+
+Pick the part by the structure the code walks, not by the problem's title:
+
+- `Tree` for a binary tree, a BST, a heap or a small n-ary tree (a recursion tree too). Nodes are named by their index in `values`, node 0 is the root, and `children` gives each node's children by index. Write `null` for a missing left or right child: `[null, 4]` is a right child only.
+  `t = Tree([8, 3, 10, 1, 6], [[1, 2], [3, 4]], {cur: 4}, {now: [4]}, {ref: [[1, 4]]})`
+- `Graph` for nodes and edges: BFS, DFS, Dijkstra, topological order. Nodes are named by their own names, and edges, marks and layers use those names. It draws on a circle; give `layers` (BFS levels, a topological order) when the rows explain the idea. At most 12 nodes.
+  `g = Graph(["A", "B", "C"], [["A", "B", 4], ["B", "C", 1]], true, {now: ["B"]}, {good: [["A", "B"]]})`
+- `List` for a linked list: reversal, slow and fast pointers, merging. Nodes are named by index; a pointer at `values.length` stands on the null end. `cycle` is the node the last one points back to.
+  `l = List([3, 1, 4, 1, 5], {slow: 1, fast: 2}, {now: [1, 2]}, 2)`
+
+Each one goes in a `Step` like an `Arr`: define the values once and draw the same shape in every step, so only the marks and pointers move. `edgeMarks` marks an edge as `[parent, child]` (Tree) or `[from, to]` (Graph) with the same five marks as a node.
 
 ## His clicks reach you as messages
 

@@ -1,4 +1,4 @@
-// One tooltip for the whole app. Any element with `data-tip="Practice"` (and optionally `data-kbd="Ctrl+1"`)
+// One tooltip for the whole app. Any element with `data-tip="Practice"` (and optionally `data-kbd="Alt+1"`)
 // gets it on hover (after 400 ms) and on keyboard focus. Button and IconButton set these for you.
 // Tooltips repeat or explain; they never carry the only copy of essential information. No native `title` tooltips.
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';

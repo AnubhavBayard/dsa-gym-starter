@@ -22,7 +22,7 @@ const COLUMNS: { key: SortKey; label: string; num?: boolean }[] = [
 
 // a problem with no submission has no score and no wrong count; one never opened has no "last" and sorts after the rest either way
 const value = (p: ProblemRow, key: SortKey): string | number | null => ({
-  status: STATUSES.indexOf(p.status as (typeof STATUSES)[number]), title: p.title.toLowerCase(), topic: topicName(p.topic).toLowerCase(), level: p.level,
+  status: STATUSES.indexOf(p.status as (typeof STATUSES)[number]), title: p.title.toLowerCase(), topic: (p.origin?.site ?? topicName(p.topic)).toLowerCase(), level: p.level,
   score: p.score ?? -1, wrong: p.submissions === 0 ? -1 : p.wrong, hints: p.submissions === 0 ? -1 : p.hints, time: p.timeToAcSec ?? -1, last: p.lastActivity ? Date.parse(p.lastActivity) : null,
 })[key];
 
@@ -62,9 +62,11 @@ function Resume({ boot, current, onOpen }: { boot: Boot; current: string | null;
             <h2 className="resume-title" data-tip={cur.title}>{cur.title}</h2>
             <div className="resume-meta">
               {cur.source && <LcMark num={cur.source.num} difficulty={cur.source.difficulty} />}
-              <span className="chip">{topicName(cur.topic)}</span>
-              <span className="chip"><Level n={cur.level} show="word" /></span>
-              {cur.verdict && <Verdict v={cur.verdict} />}
+              {cur.origin ? <span className="chip">{cur.origin.site}</span> : <>
+                <span className="chip">{topicName(cur.topic)}</span>
+                <span className="chip"><Level n={cur.level} show="word" /></span>
+              </>}
+              {cur.verdict && <Verdict v={cur.verdict}>{cur.origin && cur.verdict === 'AC' ? 'Samples pass' : undefined}</Verdict>}
               {cur.status === 'attempted' && <span className="chip num">{cur.wrong} wrong</span>}
             </div>
             {last && last.total > 0 && (
@@ -202,8 +204,8 @@ export function Problems({ boot, current, onOpen }: { boot: Boot; current: strin
                     <tr key={p.id} className={`clickable${p.id === current ? ' is-current' : ''}`} data-problem={p.id} onClick={() => onOpen(p.id)}>
                       <td data-col="status"><Status status={p.status} /></td>
                       <td data-col="title" className="t-title t-problem">{p.source && <LcMark num={p.source.num} />}<button type="button" className="row-open" aria-current={p.id === current ? 'true' : undefined}>{p.title}</button></td>
-                      <td data-col="topic">{topicName(p.topic)}</td>
-                      <td data-col="level"><Level n={p.level} /></td>
+                      <td data-col="topic">{p.origin ? p.origin.site : topicName(p.topic)}</td>
+                      <td data-col="level">{p.origin ? <span className="dash" data-tip="From another site: not levelled, not scored">–</span> : <Level n={p.level} />}</td>
                       <td data-col="score" className="t-num"><Score value={p.score} /></td>
                       <td data-col="wrong" className="t-num num">{p.submissions === 0 ? <span className="dash">–</span> : p.wrong}</td>
                       <td data-col="hints" className="t-num num">{p.submissions === 0 ? <span className="dash">–</span> : p.hints}</td>

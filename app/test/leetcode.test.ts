@@ -104,7 +104,12 @@ test('a crash before the answer is a runtime error, its prints kept', async () =
   const r = await judgeOne(m, code, '3\n', 'true\n');
   assert.equal(r.status, 're');
   assert.match(r.prints ?? '', /before/);
+  // no endl: the print must not die in cout's buffer with the program
+  const unflushed = await judgeOne(m, 'class Solution {\npublic:\n    bool isPowerOfTwo(int n) { cout << n * 7; abort(); }\n};', '3\n', 'true\n');
+  assert.equal(unflushed.status, 're');
+  assert.match(unflushed.prints ?? '', /^21/);
   assert.deepEqual(splitAnswer('x\ny', ''), { answer: null, prints: 'x\ny' });
+  assert.equal(splitAnswer('21', '*** stack smashing detected ***: terminated\n').prints, '21\n*** stack smashing detected ***: terminated\n');
 });
 
 test('a bad input line is reported plainly', async () => {
@@ -263,6 +268,6 @@ test('GYM_NO_SYNC=1 refuses every LeetCode call', async () => {
   try {
     await assert.rejects(importLeetCode('two-sum'), /LeetCode calls are switched off here/);
   } finally {
-    delete process.env.GYM_NO_SYNC;
+    process.env.GYM_NO_SYNC = '1'; // test/env.ts keeps it on for every test
   }
 });

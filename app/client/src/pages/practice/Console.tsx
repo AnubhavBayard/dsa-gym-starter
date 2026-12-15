@@ -3,7 +3,7 @@
 import type React from 'react';
 import { useEffect, useState } from 'react';
 import { Button, IconButton, Verdict } from '../../ui';
-import { AlarmClock, Check, ChevronDown, ChevronUp, CircleAlert, Eye, Info, Loader, Lock, Minus, Play, SquareCode, TriangleAlert, X } from '../../ui/icons';
+import { AlarmClock, Check, ChevronDown, ChevronUp, CircleAlert, Eye, Info, Loader, Lock, Minus, PanelBottom, PanelRight, Play, SquareCode, TriangleAlert, X } from '../../ui/icons';
 import type { Diagnostic } from './Editor';
 import type { Sample } from './ProblemPanel';
 
@@ -66,12 +66,13 @@ function Extra({ label, text, wrap }: { label: string; text?: string; wrap?: boo
 
 interface Props {
   result: Result | null; busy: '' | 'run' | 'submit'; error: string; reveal: Reveal | null; revealCost: number; samples: Sample[];
-  open: boolean; onOpen(open: boolean): void; tab: ConsoleTab; onTab(t: ConsoleTab): void;
+  open: boolean; onOpen(open: boolean): void; right: boolean; roomy: boolean; onRight(right: boolean): void; tab: ConsoleTab; onTab(t: ConsoleTab): void;
   custom: string; onCustom(text: string): void; onReveal(): void;
+  samplesOf?: string; // a problem from another site (its name): the gym has that page's samples only, so Submit is no verdict
   params?: string[]; // a LeetCode problem: its parameter names (inputs read `name = value`; Run is local, Submit goes to LeetCode)
 }
 
-export function Console({ result, busy, error, reveal, revealCost, samples, open, onOpen, tab, onTab, custom, onCustom, onReveal, params }: Props) {
+export function Console({ result, busy, error, reveal, revealCost, samples, open, onOpen, right, roomy, onRight, tab, onTab, custom, onCustom, onReveal, params, samplesOf }: Props) {
   const tests = result?.compiled ? result.tests : [];
   const failing = tests.find((t) => t.status !== 'pass');
   const [sel, setSel] = useState<string | null>(null);
@@ -103,10 +104,11 @@ export function Console({ result, busy, error, reveal, revealCost, samples, open
     const errors = result.diagnostics.filter((d) => d.severity === 'error').length;
     band = (
       <>
-        <Verdict v={result.verdict}>{result.kind === 'run' && result.verdict === 'AC' ? 'Samples pass' : undefined}</Verdict>
+        <Verdict v={result.verdict}>{(result.kind === 'run' || samplesOf) && result.verdict === 'AC' ? 'Samples pass' : undefined}</Verdict>
         {result.compiled
-          ? <span className="vband-count num">{result.passed} of {result.total} {result.kind === 'run' ? 'samples ' : ''}passed</span>
+          ? <span className="vband-count num">{result.passed} of {result.total} {result.kind === 'run' || samplesOf ? 'samples ' : ''}passed</span>
           : <span className="vband-count num">{errors} error{errors === 1 ? '' : 's'}</span>}
+        {samplesOf && result.kind !== 'run' && result.verdict === 'AC' && <span className="vband-count" data-samples-only data-tip="The gym has only the samples of that page: this is not counted as solved">Submit on {samplesOf} for the verdict</span>}
         {result.lc?.runtime && <span className="vband-count num" data-tip="LeetCode's runtime for this submission">{result.lc.runtime}{result.lc.runtimePercentile !== undefined ? ` · beats ${result.lc.runtimePercentile}%` : ''}</span>}
         {!open && tests.length > 0 && (
           <span className="tmarks">{tests.map((x) => {
@@ -132,11 +134,14 @@ export function Console({ result, busy, error, reveal, revealCost, samples, open
         {open && !result && !busy && !error && tab === 'tests' && (
           <Button size="sm" variant="ghost" icon={SquareCode} onClick={() => onTab('custom')}>Custom input</Button>
         )}
-        {open && canReveal && (
+        {/* the hidden-test card below carries the same button when the failing test is the one shown: never both */}
+        {open && canReveal && t !== failing && (
           <Button size="sm" icon={Eye} tip={`Shows the first failing hidden test. Logged as a reveal: −${revealCost} points.`} onClick={onReveal}>
             Show failing test<span className="cost">−{revealCost}</span>
           </Button>
         )}
+        <IconButton icon={right ? PanelBottom : PanelRight} label={right ? 'Move the console under the editor' : roomy ? 'Move the console beside the editor' : 'Beside the editor needs a wider window or the dock collapsed'}
+          disabled={!right && !roomy} data-action="console-place" onClick={() => onRight(!right)} />
         <IconButton icon={open ? ChevronDown : ChevronUp} label={open ? 'Shrink the console to its bar' : 'Open the console'} data-action="console-toggle" onClick={() => onOpen(!open)} />
       </div>
       {body && (

@@ -12,6 +12,9 @@ import android.media.AudioAttributes;
 import android.media.RingtoneManager;
 import android.net.Uri;
 import android.util.Log;
+import java.util.ArrayList;
+import java.util.Calendar;
+import java.util.List;
 import org.json.JSONObject;
 
 /**
@@ -28,11 +31,18 @@ public class AlarmReceiver extends BroadcastReceiver {
     static final String CLOSE = "com.dsagym.phone.CLOSE";
     /** a channel's sound cannot change once made: a different sound needs a new id */
     static final String CHANNEL = "contest-alarm-1";
-    /** then it goes quiet by itself, as the clock app's alarms do */
-    static final long RING_FOR = 10 * Contests.MIN;
+    /** the morning list and the heads-up (Contests.notes) */
+    static final String NOTE = "com.dsagym.phone.NOTE";
+    /** the quiet ones and the "Notification" style: the default notification sound, never the alarm channel */
+    static final String NOTES = "contest-notes-1";
+    private static final int MORNING_ID = 7201;
 
     @Override
     public void onReceive(Context c, Intent i) {
+        if (NOTE.equals(i.getAction())) {
+            note(c, i);
+            return;
+        }
         JSONObject x;
         try {
             x = new JSONObject(i.getStringExtra("contest"));
@@ -51,7 +61,7 @@ public class AlarmReceiver extends BroadcastReceiver {
         NotificationManager nm = c.getSystemService(NotificationManager.class);
         if (nm.getNotificationChannel(CHANNEL) != null) return;
         NotificationChannel ch = new NotificationChannel(CHANNEL, "Contest alarms", NotificationManager.IMPORTANCE_HIGH);
-        ch.setDescription("Rings 15 minutes before a contest starts");
+        ch.setDescription("Rings before a contest starts");
         Uri sound = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_ALARM);
         if (sound == null) sound = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_RINGTONE);
         ch.setSound(sound, new AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_ALARM)
@@ -63,39 +73,143 @@ public class AlarmReceiver extends BroadcastReceiver {
         nm.createNotificationChannel(ch);
     }
 
+    static void notesChannel(Context c) {
+        NotificationManager nm = c.getSystemService(NotificationManager.class);
+        if (nm.getNotificationChannel(NOTES) != null) return;
+        NotificationChannel ch = new NotificationChannel(NOTES, "Contest reminders", NotificationManager.IMPORTANCE_DEFAULT);
+        ch.setDescription("The morning list, heads-ups, and reminders in the Notification style");
+        nm.createNotificationChannel(ch);
+    }
+
+    /** a tap opens the contest page (or the app, for a contest with no page) */
+    private static PendingIntent opener(Context c, String url, int code) {
+        Intent open = url.isEmpty() ? new Intent(c, MainActivity.class) : new Intent(Intent.ACTION_VIEW, Uri.parse(url));
+        open.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+        return PendingIntent.getActivity(c, code, open, PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
+    }
+
+    /** "Platform · starts 20:00" */
+    private static String startsLine(JSONObject x) {
+        return Contests.platformName(x.optString("platform")) + " · starts " + Contests.hhmm(x.optLong("start"));
+    }
+
     static void ring(Context c, JSONObject x) {
+        if ("notify".equals(Contests.style(c))) {
+            remind(c, x);
+            return;
+        }
         channel(c);
         String key = Contests.key(x);
         long start = x.optLong("start");
         String url = x.optString("url");
+        long ringFor = Contests.ringFor(c);
         Intent full = new Intent(c, AlarmActivity.class).setData(Uri.parse("dsagym://ring/" + Uri.encode(key)))
             .putExtra("contest", x.toString()).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_NO_USER_ACTION);
         PendingIntent fullScreen = PendingIntent.getActivity(c, 0, full, PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
-        Intent open = url.isEmpty() ? new Intent(c, MainActivity.class) : new Intent(Intent.ACTION_VIEW, Uri.parse(url));
-        open.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
-        PendingIntent tap = PendingIntent.getActivity(c, 0, open, PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
+        PendingIntent tap = opener(c, url, 0);
         Notification n = new Notification.Builder(c, CHANNEL)
             .setSmallIcon(R.drawable.ic_stat_alarm)
             .setColor(0xFFF4F1EA)
             .setContentTitle(x.optString("name"))
-            .setContentText(Contests.platformName(x.optString("platform")) + " · starts " + Contests.hhmm(start))
+            .setContentText(startsLine(x))
             .setCategory(Notification.CATEGORY_ALARM)
             .setVisibility(Notification.VISIBILITY_PUBLIC)
             .setFullScreenIntent(fullScreen, true)
             .setContentIntent(tap)
             .setAutoCancel(true)
             .setOngoing(true)
-            .setTimeoutAfter(RING_FOR)
+            .setTimeoutAfter(ringFor)
             .setWhen(start)
             .setShowWhen(true)
             .setUsesChronometer(true)
             .setChronometerCountDown(true)
-            .addAction(new Notification.Action.Builder((Icon) null, "Snooze 5 min", act(c, SNOOZE, x)).build())
+            .addAction(new Notification.Action.Builder((Icon) null, "Snooze " + Contests.snoozeFor(c) / Contests.MIN + " min", act(c, SNOOZE, x)).build())
             .addAction(new Notification.Action.Builder((Icon) null, "Stop", act(c, STOP, x)).build())
             .build();
         n.flags |= Notification.FLAG_INSISTENT;
         c.getSystemService(NotificationManager.class).notify(key.hashCode(), n);
         Log.i(Contests.TAG, "ringing " + key);
+    }
+
+    /** the "Notification" style: one normal notification with the default sound; a tap opens the contest page */
+    private static void remind(Context c, JSONObject x) {
+        notesChannel(c);
+        String key = Contests.key(x);
+        Notification n = new Notification.Builder(c, NOTES)
+            .setSmallIcon(R.drawable.ic_stat_alarm)
+            .setColor(0xFFF4F1EA)
+            .setContentTitle(x.optString("name"))
+            .setContentText(startsLine(x))
+            .setCategory(Notification.CATEGORY_REMINDER)
+            .setContentIntent(opener(c, x.optString("url"), 0))
+            .setAutoCancel(true)
+            .setWhen(x.optLong("start"))
+            .setShowWhen(true)
+            .build();
+        c.getSystemService(NotificationManager.class).notify(key.hashCode(), n);
+        Log.i(Contests.TAG, "reminded " + key);
+    }
+
+    /** The morning list (today's followed contests, nothing on a day without one) or a quiet heads-up; then book the next. */
+    private static void note(Context c, Intent i) {
+        notesChannel(c);
+        NotificationManager nm = c.getSystemService(NotificationManager.class);
+        String what = i.getData() == null ? "" : String.valueOf(i.getData().getLastPathSegment());
+        if (what.equals("morning")) {
+            Calendar end = Calendar.getInstance();
+            end.add(Calendar.DAY_OF_MONTH, 1);
+            end.set(Calendar.HOUR_OF_DAY, 0);
+            end.set(Calendar.MINUTE, 0);
+            end.set(Calendar.SECOND, 0);
+            end.set(Calendar.MILLISECOND, 0);
+            List<JSONObject> today = new ArrayList<>();
+            for (JSONObject x : Contests.followed(c)) if (x.optLong("start") < end.getTimeInMillis()) today.add(x);
+            if (!today.isEmpty()) {
+                Notification.InboxStyle lines = new Notification.InboxStyle();
+                StringBuilder one = new StringBuilder();
+                for (JSONObject x : today) {
+                    String line = Contests.hhmm(x.optLong("start")) + "  " + x.optString("name");
+                    lines.addLine(line);
+                    if (one.length() > 0) one.append(" · ");
+                    one.append(line);
+                }
+                String title = today.size() == 1 ? "1 contest today" : today.size() + " contests today";
+                nm.notify(MORNING_ID, new Notification.Builder(c, NOTES)
+                    .setSmallIcon(R.drawable.ic_stat_alarm)
+                    .setColor(0xFFF4F1EA)
+                    .setContentTitle(title)
+                    .setContentText(one.toString())
+                    .setStyle(lines.setBigContentTitle(title))
+                    .setCategory(Notification.CATEGORY_REMINDER)
+                    .setContentIntent(Contests.openApp(c))
+                    .setAutoCancel(true)
+                    .build());
+            }
+            Log.i(Contests.TAG, "morning list: " + today.size());
+        } else if (what.startsWith("heads/")) {
+            try {
+                JSONObject x = new JSONObject(i.getStringExtra("contest"));
+                long start = x.optLong("start");
+                nm.notify(("heads/" + Contests.key(x)).hashCode(), new Notification.Builder(c, NOTES)
+                    .setSmallIcon(R.drawable.ic_stat_alarm)
+                    .setColor(0xFFF4F1EA)
+                    .setContentTitle(x.optString("name"))
+                    .setContentText(startsLine(x) + " · in " + Contests.span(start - System.currentTimeMillis()))
+                    .setCategory(Notification.CATEGORY_REMINDER)
+                    .setContentIntent(opener(c, x.optString("url"), 1))
+                    .setAutoCancel(true)
+                    .setOnlyAlertOnce(true)
+                    // quiet: in the shade, no sound or buzz (the channel's sound plays for the others)
+                    .setGroup("heads/" + Contests.key(x))
+                    .setGroupAlertBehavior(Notification.GROUP_ALERT_SUMMARY)
+                    .setTimeoutAfter(Math.max(1, start - System.currentTimeMillis()))
+                    .build());
+                Log.i(Contests.TAG, "heads-up " + Contests.key(x));
+            } catch (Exception e) {
+                Log.e(Contests.TAG, "heads-up without a contest", e);
+            }
+        }
+        Contests.schedule(c); // books the next morning and drops what has passed
     }
 
     private static PendingIntent act(Context c, String action, JSONObject x) {

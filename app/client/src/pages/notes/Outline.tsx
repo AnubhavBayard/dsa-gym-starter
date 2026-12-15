@@ -32,7 +32,7 @@ export function Outline({ topics, isOpen, show, selected, onToggle, onSelect }: 
         </H>
         {open && (
           <div className="ol-in">
-            {body && <Markdown text={body} />}
+            {body && <Markdown text={body} inlineColors />}
             {kids.map(row)}
           </div>
         )}

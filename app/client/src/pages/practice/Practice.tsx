@@ -7,7 +7,7 @@ import type { Boot } from '../../App';
 import { usePane } from '../../shell/layout';
 import { ViewHeader } from '../../shell/ViewHeader';
 import { BlockError, Button, Chip, EmptyState, IconButton, Keys, LcMark, Level, Skeleton, toast, topicName } from '../../ui';
-import { ArrowRight, Clock, Dumbbell, FileCode, ListChecks, PanelLeftOpen, Play, Send } from '../../ui/icons';
+import { ArrowRight, Clock, Dumbbell, ExternalLink, Eye, FileCode, ListChecks, PanelLeftOpen, Play, Send } from '../../ui/icons';
 import { Divider } from '../../util';
 import { Console, type ConsoleTab, type Result, type Reveal } from './Console';
 import { Editor, type EditorHandle } from './Editor';
@@ -38,6 +38,8 @@ export function Practice({ boot, problemId, visible, dataVersion, onOpened, onCh
   const [tab, setTab] = useState<PanelTab>('statement');
   const [result, setResult] = useState<Result | null>(null);
   const [reveal, setReveal] = useState<Reveal | null>(null);
+  // topics and difficulty give the approach away, so they stay behind a click; the id makes a new problem start hidden
+  const [tagsFor, setTagsFor] = useState<string | null>(null);
   const [busy, setBusy] = useState<'' | 'run' | 'submit'>('');
   const [error, setError] = useState('');
   const [consoleTab, setConsoleTab] = useState<ConsoleTab>('tests');
@@ -49,14 +51,17 @@ export function Practice({ boot, problemId, visible, dataVersion, onOpened, onCh
   const [consoleH, setConsoleH] = usePane<number | null>('practice.consoleH', null);
   const [consoleOpen, setConsoleOpen] = usePane('practice.consoleOpen', true);
   const [consoleW, setConsoleW] = usePane<number | null>('practice.consoleW', null); // beside the editor, in a wide work area
-  const [wide, setWide] = useState(false);
+  // under the editor or beside it, his pick (2026-12-13: "I like it down there, sometimes I like it right side"); it used to
+  // go beside on its own from 1200px of work width, so closing the dock moved it
+  const [consoleRight, setConsoleRight] = usePane('practice.consoleRight', false);
+  // beside needs room: under 900px of work width the editor would be squeezed past its Run and Submit, so the console
+  // stays under it (his pick is kept and applies again once the window or the dock gives the room back)
+  const [roomy, setRoomy] = useState(true);
   const observer = useRef<ResizeObserver | null>(null);
-  // the design has no rule past 1804px of view: from 1200px of work width the open console becomes a column beside the
-  // editor (code lines are short; three io columns 400px wide each read worse than one stacked column)
   const workRef = useCallback((el: HTMLDivElement | null) => {
     observer.current?.disconnect();
     if (!el) return;
-    observer.current = new ResizeObserver(([e]) => setWide(e.contentRect.width >= 1200));
+    observer.current = new ResizeObserver(([e]) => setRoomy(e.contentRect.width >= 900));
     observer.current.observe(el);
   }, []);
   const problemRef = useRef<HTMLDivElement>(null);
@@ -74,6 +79,8 @@ export function Practice({ boot, problemId, visible, dataVersion, onOpened, onCh
     putCode(job.id, job.code, keepalive).then(
       () => { if (idRef.current === job.id && !pending.current) setSaved('saved'); },
       (e) => {
+        // kept for the next save: typed while the server restarts for an update, it goes out with the reload's pagehide flush
+        if (!pending.current) pending.current = job;
         if (idRef.current === job.id) setSaved('error');
         toast({ tone: 'error', message: `Code not saved: ${e.message}` });
       },
@@ -207,7 +214,7 @@ export function Practice({ boot, problemId, visible, dataVersion, onOpened, onCh
     setProblemOpen(w >= 110);
     if (w >= 110) setProblemW(w);
   };
-  const side = wide && consoleOpen;
+  const side = consoleRight && consoleOpen && roomy;
   const dragSide = (d: number) => setConsoleW((w) => Math.round((w ?? consoleRef.current?.getBoundingClientRect().width ?? 420) - d));
   const dragConsole = (d: number) => {
     if (!consoleOpen) setConsoleOpen(true);
@@ -224,10 +231,12 @@ export function Practice({ boot, problemId, visible, dataVersion, onOpened, onCh
     <div className={`practice ${!problemOpen ? 'is-problem-shut' : problemW !== null ? 'has-w' : ''}`} style={problemW !== null ? { '--problem-w': `${problemW}px` } as React.CSSProperties : undefined}>
       <ViewHeader view="practice" title={meta.title}
         meta={<>
-          {meta.source && <LcMark num={meta.source.num} difficulty={meta.source.difficulty} />}
-          {meta.topics.map((t) => <Chip key={t}>{topicName(t)}</Chip>)}
-          {meta.source ? <a className="chip chip-problem" href={meta.source.url} data-tip="Opens the problem on leetcode.com">Open on LeetCode</a> : <>
-            <Chip className="pr-fact"><Level n={meta.level} show="word" /></Chip>
+          {meta.source && <LcMark num={meta.source.num} difficulty={tagsFor === meta.id ? meta.source.difficulty : undefined} />}
+          {meta.origin ? <a className="chip chip-problem" href={meta.origin.url} data-action="open-origin" data-tip={`Opens the statement on ${meta.origin.site}`}><ExternalLink aria-hidden="true" />Open on {meta.origin.site}</a>
+            : tagsFor === meta.id ? meta.topics.map((t) => <Chip key={t}>{topicName(t)}</Chip>)
+            : <button type="button" className="chip chip-act pr-tags" data-action="show-tags" data-tip="Topic and difficulty are hidden so they don't give the approach away" onClick={() => setTagsFor(meta.id)}><Eye aria-hidden="true" />Tags &amp; level</button>}
+          {meta.source ? <a className="chip chip-problem" href={meta.source.url} data-tip="Opens the problem on leetcode.com"><ExternalLink aria-hidden="true" />Open on LeetCode</a> : <>
+            {tagsFor === meta.id && <Chip className="pr-fact"><Level n={meta.level} show="word" /></Chip>}
             <Chip icon={Clock} data-tip="Time limit"><span className="num">{seconds(meta.timeLimitMs)}</span></Chip>
             <Chip data-tip="Memory limit"><span className="num">{meta.memoryLimitMb} MB</span></Chip>
           </>}
@@ -259,15 +268,8 @@ export function Practice({ boot, problemId, visible, dataVersion, onOpened, onCh
               {saved === 'saved' ? 'Saved' : saved === 'dirty' ? 'Unsaved' : 'Not saved'}
             </span>
             <span className="space" />
-            {/* Next sits before Run: Run and Submit keep their places, so a second click on Submit never lands on it.
-                One chalk button on a screen: with a next problem to open, Submit hands the chalk over */}
-            {next && (
-              <Button variant="primary" icon={ArrowRight} tip={next.title} aria-label={`Next: ${next.title}`} onClick={() => onOpen(next.id)} data-action="next">
-                <span className="pr-next-label">Next<span className="pr-next-title">: {next.title}</span></span>
-              </Button>
-            )}
             <Button icon={Play} kbd="Ctrl+Enter" tipKbd="Ctrl+Enter" tip={meta.source ? 'Run the examples on this laptop' : 'Run on the samples'} busy={busy === 'run'} disabled={!!busy} onClick={run} data-action="run">Run</Button>
-            <Button variant={next ? undefined : 'primary'} icon={Send} kbd="Ctrl+Shift+Enter" tipKbd="Ctrl+Shift+Enter" tip={meta.source ? 'Send to LeetCode. Your cout and printf lines are switched off in what is sent: keep them' : total ? `Judge on all ${total} tests` : 'Judge on every test'} busy={busy === 'submit'} disabled={!!busy} onClick={submit} data-action="submit">Submit</Button>
+            <Button variant={next ? undefined : 'primary'} icon={Send} kbd="Ctrl+Shift+Enter" tipKbd="Ctrl+Shift+Enter" tip={meta.source ? 'Send to LeetCode. Your cout and printf lines are switched off in what is sent: keep them' : meta.origin ? `Check against the page's samples: the verdict is ${meta.origin.site}'s` : total ? `Judge on all ${total} tests` : 'Judge on every test'} busy={busy === 'submit'} disabled={!!busy} onClick={submit} data-action="submit">Submit</Button>
           </div>
           <div className="editor-wrap">
             <Editor ref={editor} code={p.code} docKey={meta.id} diagnostics={result?.diagnostics ?? []} onChange={onChange} onRun={run} onSubmit={submit} />
@@ -276,8 +278,15 @@ export function Practice({ boot, problemId, visible, dataVersion, onOpened, onCh
         <Divider vertical={!side} label="Resize the console" onDrag={side ? dragSide : dragConsole} onDragTo={side ? undefined : dragConsoleTo} />
         <div className="console-slot" ref={consoleRef}>
           <Console result={result} busy={busy} error={error} reveal={reveal} revealCost={boot.settings.scoring?.revealPenalty ?? 5} samples={p.samples}
-            open={consoleOpen} onOpen={setConsoleOpen} tab={consoleTab} onTab={setConsoleTab} custom={custom} onCustom={setCustom} onReveal={doReveal}
-            params={meta.source ? meta.source.fn?.params.map((x) => x.name) ?? [] : undefined} />
+            open={consoleOpen} onOpen={setConsoleOpen} right={side} roomy={roomy} onRight={(r) => { setConsoleRight(r); if (r) setConsoleOpen(true); }} tab={consoleTab} onTab={setConsoleTab} custom={custom} onCustom={setCustom} onReveal={doReveal}
+            params={meta.source ? meta.source.fn?.params.map((x) => x.name) ?? [] : undefined} samplesOf={meta.origin?.site} />
+          {/* Next sits at the console's bottom right, away from Run and Submit (he clicked Next for Run when it stood before
+              Run, 2026-12-13). One chalk button on a screen: with a next problem to open, Submit hands the chalk over */}
+          {next && (
+            <Button variant="primary" icon={ArrowRight} tip={next.title} aria-label={`Next: ${next.title}`} onClick={() => onOpen(next.id)} data-action="next" className="pr-next">
+              <span className="pr-next-label">Next<span className="pr-next-title">: {next.title}</span></span>
+            </Button>
+          )}
         </div>
       </div>
     </div>

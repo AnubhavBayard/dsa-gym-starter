@@ -18,6 +18,7 @@ import java.nio.charset.StandardCharsets;
 import java.text.SimpleDateFormat;
 import java.time.OffsetDateTime;
 import java.util.ArrayList;
+import java.util.Calendar;
 import java.util.Date;
 import java.util.HashSet;
 import java.util.List;
@@ -30,15 +31,21 @@ import org.json.JSONObject;
 
 /**
  * The contests and their alarms. The phone reads the platforms' public contest lists itself (no laptop, no server, no
- * login), keeps them in the SharedPreferences "contests", and sets one alarm clock per contest, LEAD before its start.
+ * login), keeps them in the SharedPreferences "contests", and sets one alarm clock per contest, lead(c) before its start.
  * The readers follow app/shared/contests.ts, the laptop's: change both together.
  */
 final class Contests {
 
     static final String TAG = "DsaGymContests";
     static final long MIN = 60_000L;
-    static final long LEAD = 15 * MIN;
-    static final long SNOOZE = 5 * MIN;
+    /** His choices (the page's settings sheet): the only values set() stores and the readers accept */
+    static final int[] LEADS = { 5, 10, 15, 30, 60 };
+    static final int[] SNOOZES = { 5, 10, 15 };
+    static final int[] RINGS = { 1, 5, 10 };
+    static final int[] MORNINGS = { 0, 7, 8, 9 }; // hour of the morning list, 0 = off
+    static final int[] HEADS = { 0, 30, 60, 120 }; // minutes before the start, 0 = off
+    /** with nothing chosen: version 0.1.4's constants (15, 5, 10), the morning list at 8:00, no heads-up */
+    static final int LEAD_DEFAULT = 15, SNOOZE_DEFAULT = 5, RING_DEFAULT = 10, MORNING_DEFAULT = 8, HEADS_DEFAULT = 0;
     static final String[] PLATFORMS = { "codeforces", "leetcode", "codechef", "hackerrank" };
     private static final String UA =
         "Mozilla/5.0 (Linux; Android 16) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0 Mobile Safari/537.36";
@@ -47,6 +54,30 @@ final class Contests {
 
     static SharedPreferences prefs(Context c) {
         return c.getSharedPreferences("contests", Context.MODE_PRIVATE);
+    }
+
+    /** a stored choice, or its default when unset or not one of the allowed values */
+    static int choice(Context c, String name, int[] allowed, int def) {
+        int v = prefs(c).getInt(name, def);
+        for (int a : allowed) if (a == v) return v;
+        return def;
+    }
+
+    static long lead(Context c) {
+        return choice(c, "lead", LEADS, LEAD_DEFAULT) * MIN;
+    }
+
+    static long snoozeFor(Context c) {
+        return choice(c, "snooze", SNOOZES, SNOOZE_DEFAULT) * MIN;
+    }
+
+    static long ringFor(Context c) {
+        return choice(c, "ringFor", RINGS, RING_DEFAULT) * MIN;
+    }
+
+    /** "alarm" (full screen, rings until answered) or "notify" (one normal notification) */
+    static String style(Context c) {
+        return "notify".equals(prefs(c).getString("style", "alarm")) ? "notify" : "alarm";
     }
 
     static String key(JSONObject x) {
@@ -140,7 +171,14 @@ final class Contests {
     }
 
     private static JSONObject contest(String platform, String id, String name, long start, long minutes, String url) {
+        return contest(platform, id, name, start, minutes, url, null);
+    }
+
+    /** hrRated: HackerRank's own `rated` field; the other platforms' come from the name (Rated.java) */
+    private static JSONObject contest(String platform, String id, String name, long start, long minutes, String url, Object hrRated) {
         JSONObject x = new JSONObject();
+        Boolean rated = Rated.of(platform, name, hrRated);
+        put(x, "rated", rated == null ? JSONObject.NULL : rated);
         put(x, "platform", platform);
         put(x, "id", id);
         put(x, "name", name);
@@ -206,7 +244,7 @@ final class Contests {
                     if (s == 0 || c.optBoolean("ended")) continue;
                     String slug = c.getString("slug");
                     out.add(contest(p, slug, c.getString("name"), s * 1000, Math.round((c.optLong("epoch_endtime", s) - s) / 60.0),
-                        "https://www.hackerrank.com/contests/" + slug));
+                        "https://www.hackerrank.com/contests/" + slug, c.opt("rated")));
                 }
                 break;
             }
@@ -253,20 +291,31 @@ final class Contests {
         return m.length() > 120 ? m.substring(0, 120) : m;
     }
 
-    /** The contests that ring, soonest first: alarms on, platform on, bell on, alarm time still ahead. */
-    static List<JSONObject> wanted(Context c) {
+    /** The contests he follows, soonest first, not started yet: platform on, rated when "Rated only" is on, bell on. */
+    static List<JSONObject> followed(Context c) {
         SharedPreferences sp = prefs(c);
         List<JSONObject> out = new ArrayList<>();
-        if (!sp.getBoolean("on", true)) return out;
         Set<String> off = strings(sp, "off");
         Set<String> muted = strings(sp, "muted");
+        boolean ratedOnly = sp.getBoolean("ratedOnly", false);
         JSONArray list = load(c).optJSONArray("list");
         long now = System.currentTimeMillis();
         if (list != null) for (int i = 0; i < list.length(); i++) {
             JSONObject x = list.optJSONObject(i);
-            if (x == null || off.contains(x.optString("platform")) || muted.contains(key(x)) || x.optLong("start") - LEAD <= now) continue;
+            if (x == null || off.contains(x.optString("platform")) || muted.contains(key(x)) || x.optLong("start") <= now) continue;
+            // unknown counts as not rated, as on the laptop's Contests page
+            if (ratedOnly && !Boolean.TRUE.equals(x.opt("rated"))) continue;
             out.add(x);
         }
+        return out;
+    }
+
+    /** The contests that ring, soonest first: alarms on, followed, alarm time still ahead. */
+    static List<JSONObject> wanted(Context c) {
+        List<JSONObject> out = new ArrayList<>();
+        if (!prefs(c).getBoolean("on", true)) return out;
+        long lead = lead(c), now = System.currentTimeMillis();
+        for (JSONObject x : followed(c)) if (x.optLong("start") - lead > now) out.add(x);
         return out;
     }
 
@@ -275,9 +324,10 @@ final class Contests {
         AlarmManager am = c.getSystemService(AlarmManager.class);
         SharedPreferences sp = prefs(c);
         Set<String> set = new HashSet<>();
+        long lead = lead(c);
         for (JSONObject x : wanted(c)) {
             try {
-                am.setAlarmClock(new AlarmManager.AlarmClockInfo(x.optLong("start") - LEAD, openApp(c)), ring(c, x, "contest"));
+                am.setAlarmClock(new AlarmManager.AlarmClockInfo(x.optLong("start") - lead, openApp(c)), ring(c, x, "contest"));
                 set.add(key(x));
             } catch (SecurityException e) {
                 Log.e(TAG, "exact alarms are not allowed", e);
@@ -294,6 +344,57 @@ final class Contests {
         }
         sp.edit().putString("set", new JSONArray(set).toString()).commit();
         Log.i(TAG, "alarms set: " + set.size());
+        notes(c, am, sp);
+    }
+
+    /** The quiet ones (AlarmReceiver.note): the morning list at its hour, a heads-up before each followed contest. */
+    private static void notes(Context c, AlarmManager am, SharedPreferences sp) {
+        Set<String> set = new HashSet<>();
+        long now = System.currentTimeMillis();
+        try {
+            int heads = choice(c, "heads", HEADS, HEADS_DEFAULT);
+            if (heads > 0) for (JSONObject x : followed(c)) {
+                long at = x.optLong("start") - heads * MIN;
+                if (at <= now) continue;
+                am.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, at, note(c, "heads/" + key(x), x));
+                set.add("heads/" + key(x));
+            }
+            int hour = choice(c, "morning", MORNINGS, MORNING_DEFAULT);
+            if (hour > 0) {
+                // the next time the clock shows hour:00; the receiver says nothing on a day with no contest
+                Calendar at = Calendar.getInstance();
+                at.set(Calendar.HOUR_OF_DAY, hour);
+                at.set(Calendar.MINUTE, 0);
+                at.set(Calendar.SECOND, 0);
+                at.set(Calendar.MILLISECOND, 0);
+                if (at.getTimeInMillis() <= now) at.add(Calendar.DAY_OF_MONTH, 1);
+                am.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, at.getTimeInMillis(), note(c, "morning", null));
+                set.add("morning");
+            }
+        } catch (SecurityException e) {
+            Log.e(TAG, "exact alarms are not allowed", e);
+        }
+        for (String k : strings(sp, "notes")) {
+            if (set.contains(k)) continue;
+            PendingIntent pi = PendingIntent.getBroadcast(c, 0, noteIntent(c, k), PendingIntent.FLAG_NO_CREATE | PendingIntent.FLAG_IMMUTABLE);
+            if (pi != null) {
+                am.cancel(pi);
+                pi.cancel();
+            }
+        }
+        sp.edit().putString("notes", new JSONArray(set).toString()).commit();
+        Log.i(TAG, "notes set: " + set.size());
+    }
+
+    /** what: "morning" or "heads/<contest key>". The data URI makes each its own alarm. */
+    private static Intent noteIntent(Context c, String what) {
+        return new Intent(c, AlarmReceiver.class).setAction(AlarmReceiver.NOTE).setData(Uri.parse("dsagym://note/" + Uri.encode(what)));
+    }
+
+    private static PendingIntent note(Context c, String what, JSONObject x) {
+        Intent i = noteIntent(c, what);
+        if (x != null) i.putExtra("contest", x.toString());
+        return PendingIntent.getBroadcast(c, 0, i, PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
     }
 
     /** kind: contest (set by schedule), snooze or test. The data URI makes each its own alarm. */
@@ -312,7 +413,7 @@ final class Contests {
     }
 
     static void snooze(Context c, JSONObject x) {
-        long at = System.currentTimeMillis() + SNOOZE;
+        long at = System.currentTimeMillis() + snoozeFor(c);
         c.getSystemService(AlarmManager.class).setAlarmClock(new AlarmManager.AlarmClockInfo(at, openApp(c)), ring(c, x, "snooze"));
         Log.i(TAG, "snoozed " + key(x) + " to " + hhmm(at));
     }
@@ -320,7 +421,7 @@ final class Contests {
     /** A made-up contest whose alarm rings in 10 s, so he hears it and sees the screen. */
     static void test(Context c) {
         long at = System.currentTimeMillis() + 10_000L;
-        JSONObject x = contest("test", "test", "Test alarm", at + LEAD, 0, "");
+        JSONObject x = contest("test", "test", "Test alarm", at + lead(c), 0, "");
         c.getSystemService(AlarmManager.class).setAlarmClock(new AlarmManager.AlarmClockInfo(at, openApp(c)), ring(c, x, "test"));
     }
 }

@@ -95,10 +95,12 @@ function NoDrawing({ host }: { source: string; host: HTMLElement }) {
 }
 const Drawing = lazy(() => import('./visual').catch(() => ({ default: NoDrawing })));
 
-export function Markdown({ text, className, onTask }: {
+export function Markdown({ text, className, onTask, inlineColors }: {
   text: string; className?: string;
   /** Given: the checklist boxes can be ticked; called with the box's place among the boxes and its new state. */
   onTask?(k: number, on: boolean): void;
+  /** Inline code is coloured as C++ too, in the editor's font: the notes, where he studies (his ask, 2026-12-14). */
+  inlineColors?: boolean;
 }) {
   const { problems, open } = useContext(ProblemRefs);
   const canTick = !!onTask;
@@ -122,21 +124,22 @@ export function Markdown({ text, className, onTask }: {
   }, [html]);
 
   useEffect(() => {
-    const blocks = [...host.current!.querySelectorAll<HTMLElement>('code[data-lang]:not([data-lang="visual"])')];
+    const blocks = [...host.current!.querySelectorAll<HTMLElement>(`code[data-lang]:not([data-lang="visual"])${inlineColors ? ', :not(pre) > code' : ''}`)];
     if (!blocks.length) return;
     let gone = false;
     loadMonaco().then((monaco) => Promise.all(blocks.map(async (code) => {
       const src = code.textContent ?? '';
-      const lang = code.dataset.lang!.toLowerCase();
-      const out = await monaco.editor.colorize(src.replace(/\n$/, ''), LANG[lang] ?? lang, { tabSize: 4 });
+      const lang = (code.dataset.lang ?? 'cpp').toLowerCase();
+      let out = await monaco.editor.colorize(src.replace(/\n$/, ''), LANG[lang] ?? lang, { tabSize: 4 });
+      if (!code.dataset.lang) out = out.replace(/<br\/>$/, '').replace(/\u00a0|&nbsp;|&#160;/g, ' '); // inline: one line that still wraps
       if (!gone && code.isConnected && code.textContent === src) { code.innerHTML = out; code.dataset.highlighted = ''; }
     }))).catch(() => { /* highlighting is a nicety: the code stays readable as plain text */ });
     return () => { gone = true; };
-  }, [html]);
+  }, [html, inlineColors]);
 
   return (
     <>
-      <div ref={host} className={`md ${className ?? ''}`} dangerouslySetInnerHTML={{ __html: html }}
+      <div ref={host} className={`md ${inlineColors ? 'md-inline-colors ' : ''}${className ?? ''}`} dangerouslySetInnerHTML={{ __html: html }}
         onClick={(e) => {
           const box = e.target as HTMLInputElement;
           if (onTask && box.matches?.('input[type="checkbox"]')) return onTask([...host.current!.querySelectorAll('input[type="checkbox"]')].indexOf(box), box.checked);

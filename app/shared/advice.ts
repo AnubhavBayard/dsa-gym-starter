@@ -3,9 +3,12 @@
 // problem's id, or `outside-<name>` for a problem from another site. Read-only in the app.
 // A scored problem's card stays locked for 5 minutes after the server first sees it, unless the problem is solved or
 // given up; opening it after that is free (his choice over a hint penalty). A locked card is sent without its text.
+// He can pin a card (a locked one too) and hide one (owner, 2026-12-15; shared/cardstate.ts). Hiding never touches the
+// file: advice is never destroyed. A hidden card comes back by itself when the coach writes it again.
 import fs from 'node:fs';
 import path from 'node:path';
 import { isSolved, solutionViewed } from './actions';
+import { byPinThenNew, CardError, cardKey, readCardState, setPinned, stateStamp } from './cardstate';
 import { NOTE_TOPIC } from './notes';
 import { P, PROBLEM_ID, readJson, writeJson } from './store';
 
@@ -16,6 +19,7 @@ export interface AdviceCard {
   title: string;
   problem: string | null; // the app problem it belongs to; null for a problem from outside the app
   updated: string; // ISO time the coach last wrote it
+  pinned: boolean;
   parts: string[]; // the "## " headings (Better way, Trick, ...): shown on a locked card in place of its text
   locked: boolean;
   unlockAt: string | null; // ISO; null once nothing can lock it (outside, solved, given up)
@@ -29,6 +33,7 @@ const list = (dir: string, ok: (f: string) => boolean): string[] => {
     return []; // no advice yet
   }
 };
+const STATE = () => P.data('advice-state.json');
 const isKey = (k: string) => NOTE_TOPIC.test(k);
 const fileKeys = () => list(P.advice(), (f) => f.endsWith('.md') && isKey(f.slice(0, -3))).map((f) => f.slice(0, -3));
 // Every version of every card the server has seen, data/advice-kept/<key>/<mtime ms>.md (owner, 2026-12-08: advice must
@@ -67,7 +72,7 @@ function keep(): void {
   }
 }
 
-/** Changes whenever a card is written, added or removed: the server's change poll compares it 4 times a second, so it
+/** Changes whenever a card is written, added, removed, pinned, hidden or restored: the server's change poll compares it 4 times a second, so it
  *  stats the files and never reads them. Never throws. */
 export const adviceStamp = () =>
   fileKeys().map((k) => {
@@ -77,10 +82,13 @@ export const adviceStamp = () =>
     } catch {
       return `${k}=-`; // vanished after the listing
     }
-  }).join('|');
+  }).concat(stateStamp(STATE())).filter(Boolean).join('|');
 
-/** Every card, newest first. Records when each key was first seen (the lock's clock: a rewrite must not restart it). */
-export function listAdvice(now = Date.now()): AdviceCard[] {
+/** A card he hid: enough to list it and bring it back. */
+export interface HiddenAdvice { key: string; title: string; problem: string | null }
+
+/** Every card, pinned first, then newest first, and the hidden ones apart. Records when each key was first seen (the lock's clock: a rewrite must not restart it). */
+export function adviceView(now = Date.now()): { cards: AdviceCard[]; hidden: HiddenAdvice[] } {
   const seenFile = P.data('advice.json');
   let seen: Record<string, number> = {};
   try {
@@ -94,23 +102,50 @@ export function listAdvice(now = Date.now()): AdviceCard[] {
   const fresh = ks.filter((k) => !(k in seen));
   for (const k of fresh) seen[k] = now;
   if (fresh.length) writeJson(seenFile, seen);
-  return ks.flatMap((key): AdviceCard[] => {
+  const state = readCardState(STATE());
+  const hidden: HiddenAdvice[] = [];
+  const cards = ks.flatMap((key): AdviceCard[] => {
     const card = read(key);
     if (!card) return [];
     const { text } = card;
     const problem = PROBLEM_ID.test(key) && fs.existsSync(P.problem(key)) ? key : null;
     const open = !problem || isSolved(problem) || solutionViewed(problem);
+    const title = /^# +(.+?)\s*$/m.exec(text)?.[1] ?? key;
+    if (card.mtime.getTime() <= (state.hidden[key] ?? -1)) { // written again after he hid it: it shows again
+      hidden.push({ key, title, problem });
+      return [];
+    }
     const unlock = seen[key] + ADVICE_LOCK_MS;
     const locked = !open && now < unlock;
     return [{
       key,
-      title: /^# +(.+?)\s*$/m.exec(text)?.[1] ?? key,
+      title,
       problem,
       updated: card.mtime.toISOString(),
+      pinned: state.pinned.includes(key),
       parts: text.split('\n').filter((l) => l.startsWith('## ')).map((l) => l.slice(3).trim()),
       locked,
       unlockAt: open ? null : new Date(unlock).toISOString(),
       text: locked ? null : text,
     }];
-  }).sort((a, b) => b.updated.localeCompare(a.updated));
+  }).sort(byPinThenNew);
+  return { cards, hidden: hidden.sort((a, b) => a.title.localeCompare(b.title)) };
+}
+
+export const listAdvice = (now = Date.now()): AdviceCard[] => adviceView(now).cards;
+
+export const setAdvicePinned = (key: string, on: boolean) => setPinned(STATE(), cardKey(key), on, keys());
+
+/** Hides a card (its file stays). `now` is when: a card written after it shows again. */
+export function hideAdvice(key: string, now = Date.now()): void {
+  if (!keys().includes(cardKey(key))) throw new CardError(404, 'no such advice card');
+  const s = readCardState(STATE());
+  s.hidden[key] = now;
+  writeJson(STATE(), s);
+}
+
+export function restoreAdvice(key: string): void {
+  const s = readCardState(STATE());
+  delete s.hidden[cardKey(key)];
+  writeJson(STATE(), s);
 }

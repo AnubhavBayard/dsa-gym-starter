@@ -5,6 +5,7 @@ import { execFile } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { promisify } from 'node:util';
+import { endsAt, liveContest } from './contests';
 import { APP_DIR, LcFn, Meta, P, PROBLEM_ID, Source, allTopics, isoLocal, listProblems, loadConfig, loadTaxonomy, writeFileAtomic, writeJson } from './store';
 
 export class LcError extends Error {}
@@ -106,6 +107,9 @@ export function lcProgram(meta: Pick<Meta, 'source'>, code: string): string {
   const names = fn.params.map((p) => p.name).join(', ');
   const main = [
     'int main() {',
+    // unbuffered cout: his prints reach the pipe at once, so a crash or a time-out kill cannot lose them
+    // (measured 2026-12-13: 100,000 lines of `cout << "i=" << i << '\n'` took 0.15 s, against 0.007 s buffered)
+    '  cout << unitbuf;',
     '  vector<string> gym_in = gym_lc::lines();',
     `  if (gym_in.size() < ${n}) { fprintf(stderr, "gym: the input needs ${n} line${n === 1 ? '' : 's'}, one per parameter (${names}); it has %zu\\n", gym_in.size()); return 3; }`,
     ...fn.params.map((p, i) => `  ${cppType(p.type)} gym_p${i}; { gym_lc::Reader r(gym_in[${i}]); r.read(gym_p${i}); }`),
@@ -128,7 +132,8 @@ export const LC_MARK = '\n\x1eLCANSWER\x1e\n';
 export function splitAnswer(stdout: string, stderr: string): { answer: string | null; prints: string } {
   const at = stdout.lastIndexOf(LC_MARK);
   const before = at < 0 ? stdout : stdout.slice(0, at);
-  return { answer: at < 0 ? null : stdout.slice(at + LC_MARK.length), prints: before + stderr };
+  const join = before && stderr && !before.endsWith('\n') ? '\n' : ''; // "21" then a crash message: two lines, not "21***"
+  return { answer: at < 0 ? null : stdout.slice(at + LC_MARK.length), prints: before + join + stderr };
 }
 
 /**
@@ -323,13 +328,15 @@ const COOKIE_ERRORS: Record<string, string> = {
   'keyring-locked': "The desktop keyring is locked, so the browser's LeetCode login cannot be read: unlock it and try again.",
   'signed-out': 'Neither Brave nor Chrome is signed in to leetcode.com: sign in in one of them, then try again.',
   'no-module': 'python3 lacks a module needed to read the LeetCode login: sudo apt install python3-cryptography python3-secretstorage',
+  keychain: "macOS did not give out the browser's key, so its LeetCode login cannot be read. Try again and enter your Mac password when macOS asks about \"Safe Storage\": Allow asks again next time; Always Allow stops asking, for any program that asks the same way.",
 };
 
 /** His two LeetCode cookies, read from Brave or Chrome now. Kept in memory for one request; never stored, logged or printed. */
 async function login() {
   noSync();
   try {
-    const { stdout } = await promisify(execFile)('python3', ['-I', path.join(APP_DIR, 'server', 'lc-cookies.py')], { timeout: 20000 });
+    // macOS asks for the Mac password before it gives out the browser's key (once, with Always Allow): time to type it
+    const { stdout } = await promisify(execFile)('python3', ['-I', path.join(APP_DIR, 'server', 'lc-cookies.py')], { timeout: process.platform === 'darwin' ? 120000 : 20000 });
     const c = JSON.parse(stdout) as { LEETCODE_SESSION: string; csrftoken: string };
     if (!c.LEETCODE_SESSION || !c.csrftoken) throw new Error();
     return c;
@@ -379,6 +386,9 @@ export interface LcVerdict {
 
 /** LeetCode's Submit. Status codes from its check endpoint: 10 AC, 11 WA, 12 MLE, 13 OLE, 14 TLE, 15 RE, 20 CE. */
 export async function lcSubmit(source: Source, code: string): Promise<LcVerdict> {
+  // his call (2026-12-14): during a contest, code sent from outside LeetCode's editor can be flagged as a violation
+  const live = liveContest('leetcode');
+  if (live) fail(`Submit to LeetCode is off while "${live.name}" runs (until ${new Date(endsAt(live)).toTimeString().slice(0, 5)}): during a contest, code sent from outside LeetCode's editor can be flagged. Submit after it ends, or on leetcode.com.`);
   const r = await judgeOnLeetCode(source, 'submit', { typed_code: lcWrap(code) });
   const map: Record<number, [LcVerdict['verdict'], string?]> = { 10: ['AC'], 11: ['WA'], 12: ['RE', 'memory limit exceeded'], 13: ['RE', 'output limit exceeded'], 14: ['TLE'], 15: ['RE'], 20: ['CE'] };
   const v = map[r.status_code];

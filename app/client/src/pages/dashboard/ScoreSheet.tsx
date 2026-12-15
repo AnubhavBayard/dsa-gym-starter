@@ -63,9 +63,9 @@ export function ScoreSheet({ stats, onOpen }: { stats: Stats; onOpen(id: string)
               <tr key={p.id} data-id={p.id}>
                 <td className="t-when num">{p.lastActivity ? dm(localDay(p.lastActivity)) : '–'}</td>
                 <td><button type="button" className="t-title" data-tip="Open in Practice" onClick={() => onOpen(p.id)}>{p.title}</button></td>
-                <td>{topicName(p.topic)}</td>
-                <td><Level n={p.level} /></td>
-                <td>{p.status === 'studied' || p.verdict ? <Verdict v={p.status === 'studied' ? 'studied' : p.verdict!} /> : <span className="dash">–</span>}</td>
+                <td>{p.origin ? p.origin.site : topicName(p.topic)}</td>
+                <td>{p.origin ? <span className="dash">–</span> : <Level n={p.level} />}</td>
+                <td>{p.status === 'studied' || p.verdict ? <Verdict v={p.status === 'studied' ? 'studied' : p.verdict!}>{p.origin && p.verdict === 'AC' ? 'Samples pass' : undefined}</Verdict> : <span className="dash">–</span>}</td>
                 <td className="t-num num">{p.wrong}</td>
                 <td className="t-num num">{p.hints}</td>
                 <td className="t-num num">{p.reveals}</td>

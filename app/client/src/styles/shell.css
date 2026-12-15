@@ -49,6 +49,18 @@ a.timer:hover { background: var(--raised); }
    Its divider stays at its left edge, so dragging it right brings the main view back. */
 .app.is-coach-full > .main { display: none; }
 .app.is-coach-full > .dock.is-open { grid-column: 2 / 4; width: auto; max-width: none; }
+/* the whole window: the buttons, the cards and the foot keep to the chat's column (only the terminal uses all of it) */
+.app.is-coach-full .dock :is(.dock-actions, .dock-foot) { width: min(100%, 784px); margin-inline: auto; }
+.app.is-coach-full .dock :is(.visuals, .advice) { padding-inline: max(0px, (100% - 784px) / 2); }
+/* a window with room for it: the chat's column, and the drawings or the advice beside it from the head to the bottom */
+.dock-panel.has-beside { display: grid; grid-template: auto auto minmax(0, 1fr) auto / minmax(0, 1fr) max(44%, 100% - 820px); } /* a wider window gives the rest to the drawing */
+.has-beside > .dock-head { grid-column: 1 / 3; }
+.has-beside > .dock-actions { grid-area: 2 / 1; }
+.has-beside > .dock-foot { grid-area: 4 / 1; }
+.has-beside > .term-stack { display: contents; }
+.has-beside > .term-stack > :is(.chat, .term-host) { grid-area: 3 / 1; }
+.has-beside > .beside-head { grid-area: 2 / 2; padding: 0 var(--s-3) 10px; border-left: 1px solid var(--line); }
+.app.is-coach-full .has-beside > .term-stack > :is(.visuals, .advice) { grid-area: 3 / 2 / 5 / 3; margin: 0; padding-inline: var(--s-3); border-left: 1px solid var(--line); }
 /* the dock on the left of the main view (Alt+Shift+Left, or the switch in Settings): rail | dock | main */
 .app.is-dock-left { grid-template-columns: var(--rail-w) auto minmax(0, 1fr); }
 .app.is-dock-left > .main { grid-column: 3 / 4; padding-left: var(--gap); }
@@ -62,11 +74,19 @@ a.timer:hover { background: var(--raised); }
 .dock-tabs :focus-visible { outline-offset: -2px; } /* the strip clips what lies outside it */
 .dock-ctab { position: relative; display: inline-flex; align-items: center; flex: none; height: 30px; border-radius: var(--r-control); color: var(--text-2); }
 .dock-ctab > [data-action="tab-coach"]::after { content: ''; position: absolute; inset: 0; } /* the whole chip, state pill too, opens the coach */
-/* a narrow dock: "Idle" keeps only its dot (busy and unavailable keep their word); the strip scrolls, the open tab stays
-   in sight, and an edge fades only while there is more to scroll to that side */
+/* Coach, Advice and Visuals are in sight at every width. Where their words, the state's word and two "New" chips do not
+   fit, a state keeps only its mark (the word is its name) and "New" is a chalk dot on the icon's corner; where three
+   words do not fit (every default dock), the open tab keeps its word and the others are their icon. With Claude tabs the
+   strip scrolls, the open tab stays in sight, and an edge fades only while there is more to scroll to that side. */
 .dock-head { container-type: inline-size; }
-@container (max-width: 600px) { .dock-ctab .pill-idle .pill-word { display: none; } }
-@container (max-width: 490px) { .dock-ctab > [role="tab"] > .lucide { display: none; } } /* Coach, Advice and Visuals fit a dock at its narrowest as words: their icons go first */
+@container (max-width: 660px) {
+  .dock-ctab .pill-word { display: none; }
+  .dock-ctab .advice-new { position: absolute; top: 5px; right: 4px; width: 7px; height: 7px; padding: 0; overflow: hidden; text-indent: 12px; border-radius: 50%; background: var(--accent); }
+}
+@container (max-width: 490px) {
+  .dock-ctab.is-on > [role="tab"] > .lucide, .dock-ctab:not(.is-on) .dock-ctab-word { display: none; }
+  .dock-ctab:not(.is-on) > [role="tab"]:has(> .lucide) { padding: 0 8px; }
+}
 @property --fade-l { syntax: '<length>'; inherits: false; initial-value: 0px; }
 @property --fade-r { syntax: '<length>'; inherits: false; initial-value: 0px; }
 /* a mask reads only alpha: "black" is opacity here, not a colour */
@@ -108,7 +128,7 @@ a.timer:hover { background: var(--raised); }
 .term-host .xterm-viewport { scrollbar-width: thin; scrollbar-color: var(--line-strong) transparent; }
 
 /* the Advice tab (2026-12-08): read-only cards from the coach, a document on the terminal's dark ground */
-.advice-new { height: 18px; padding: 0 var(--s-1h); color: var(--text); } /* "New" is a word on the tab, never a coloured dot */
+.advice-new { height: 18px; padding: 0 var(--s-1h); color: var(--text); } /* "New" is a word on the tab; a narrow header has room for a dot only (above) */
 .advice { grid-area: 1 / 1; min-height: 0; overflow-y: auto; margin: 0 var(--s-3); display: flex; flex-direction: column; gap: var(--s-2h); padding-bottom: var(--s-3); scrollbar-width: thin; scrollbar-color: var(--line-strong) transparent; }
 .advice[hidden] { display: none; }
 .advice:focus { outline: none; }
@@ -161,6 +181,77 @@ details.advice-card:not([open]) > .advice-head { margin-bottom: 0; }
 .visuals-doc:not(:has(.md-visual ~ .md-visual)) .vis-title { display: none; }
 .visuals-doc:not(:has(.md-visual ~ .md-visual)) .vis-broken { margin: 0; padding: 0; border: 0; }
 
+/* The coach as a chat (shell/Chat.tsx): the Terminal view's conversation, in the same cell. A wide dock (the coach given
+   the whole window) keeps one reading column. */
+.chat { grid-area: 1 / 1; min-height: 0; margin: 0 var(--s-3); display: flex; flex-direction: column; }
+.chat-list { flex: 1; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; gap: var(--s-3h); padding: var(--s-3) max(var(--s-0), (100% - 760px) / 2) var(--s-3); mask-image: linear-gradient(to bottom, transparent, black 12px); scrollbar-width: thin; scrollbar-color: var(--line-strong) transparent; }
+.chat-list > * { flex: none; }
+.chat-list:focus-visible { outline: none; }
+.chat-earlier { align-self: center; }
+.chat-day { display: flex; align-items: center; gap: var(--s-2h); color: var(--text-3); font-size: var(--fs-meta); }
+.chat-day::before, .chat-day::after { content: ''; flex: 1; height: 1px; background: var(--line); }
+.chat-note { align-self: center; color: var(--text-3); font-size: var(--fs-label); }
+/* his side: his words as he typed them, pasted code as code */
+.chat-you { align-self: flex-end; max-width: 88%; display: grid; gap: var(--s-1h); justify-items: end; min-width: 0; }
+.chat-you-text { max-width: 100%; padding: var(--s-2) var(--s-2h); background: var(--raised); border-radius: var(--r-panel); color: var(--text); line-height: 1.5; white-space: pre-wrap; overflow-wrap: anywhere; }
+.chat-you.is-code { align-self: stretch; max-width: none; justify-items: stretch; }
+.chat-you.is-code .chat-you-text { max-height: 240px; overflow: auto; padding: var(--s-2h) var(--s-3); background: var(--code-bg); border: 1px solid var(--line); border-radius: var(--r-control); font-family: var(--mono); font-size: var(--fs-code); white-space: pre; overflow-wrap: normal; scrollbar-width: thin; scrollbar-color: var(--line-strong) transparent; }
+.chat-you.is-waiting .chat-you-text { color: var(--text-2); }
+.chat-wait { color: var(--text-3); font-size: var(--fs-meta); }
+.chat-wait.is-stuck { display: grid; gap: var(--s-1h); justify-items: end; color: var(--wa); font-size: var(--fs-label); text-align: right; }
+.chat-shots { display: flex; flex-wrap: wrap; gap: var(--s-1h); }
+.chat-shot { display: block; width: 56px; height: 56px; object-fit: cover; border-radius: var(--r-control); border: 1px solid var(--line); background: var(--raised); }
+.chat-you .chat-shots { justify-content: flex-end; }
+.chat-you .chat-shot { width: auto; height: auto; min-width: 56px; min-height: 56px; max-width: 100%; max-height: 168px; object-fit: contain; }
+/* the coach's side: the answer is the page's text, what it did on the way is a folded list */
+.chat-coach { display: grid; gap: var(--s-1h); min-width: 0; }
+.chat-coach > * { min-width: 0; }
+.chat-md { color: var(--text); }
+.chat-md > :last-child { margin-bottom: 0; }
+.chat-steps > summary { display: inline-flex; align-items: center; gap: var(--s-1); list-style: none; cursor: pointer; color: var(--text-3); font-size: var(--fs-label); border-radius: var(--r-cell); }
+.chat-steps > summary::-webkit-details-marker { display: none; }
+.chat-steps > summary:hover { color: var(--text-2); }
+.chat-steps .fold-arrow { width: 13px; height: 13px; }
+.chat-steps ol { display: grid; gap: var(--s-1); margin: var(--s-1h) 0 var(--s-1) var(--s-1h); padding: 0 0 0 var(--s-2h); list-style: none; border-left: 1px solid var(--line); color: var(--text-2); font-size: var(--fs-label); }
+.chat-steps li { display: flex; align-items: center; gap: var(--s-1h); }
+.chat-steps li > .lucide { width: 12px; height: 12px; color: var(--text-3); flex: none; }
+.chat-card { min-width: 0; padding: var(--s-2h) var(--s-3); background: var(--term-bg); border: 1px solid var(--line); border-radius: var(--r-control); }
+.chat-card > summary, .chat-card-link { display: flex; align-items: center; gap: var(--s-2); min-width: 0; list-style: none; cursor: pointer; }
+.chat-card > summary::-webkit-details-marker { display: none; }
+.chat-card b { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; }
+.chat-card :is(summary, &-link) > .lucide:not(.fold-arrow) { width: 14px; height: 14px; color: var(--text-2); flex: none; }
+.chat-card-kind { margin-left: auto; color: var(--text-3); font-size: var(--fs-label); flex: none; }
+.chat-card-link { width: 100%; color: inherit; text-align: left; }
+.chat-card-link:hover { background: var(--hover); }
+.chat-card .visuals-doc { margin-top: var(--s-2h); }
+/* while it works: what it is doing, for how long, and the way to stop it */
+.chat-live { display: flex; align-items: center; gap: var(--s-2); min-height: 26px; color: var(--text-2); font-size: var(--fs-label); }
+.chat-live > .lucide { width: 14px; height: 14px; flex: none; }
+.chat-doing { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.chat-live-time { margin-right: auto; color: var(--text-3); }
+.chat-hold { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s-2h); padding: var(--s-2h) var(--s-3); border: 1px solid var(--line); border-radius: var(--r-control); color: var(--text-2); font-size: var(--fs-label); }
+.chat-hold > .lucide { width: 14px; height: 14px; flex: none; }
+.chat-hold > div { display: grid; gap: var(--s-0); flex: 1; min-width: 180px; }
+.chat-hold b { color: var(--text); font-size: var(--fs-body); font-weight: 600; }
+.chat-empty { display: grid; gap: var(--s-2); justify-items: center; margin: auto 0; }
+.chat-suggest { display: grid; gap: var(--s-1h); justify-items: center; }
+.chat-below-at { position: relative; height: 0; flex: none; }
+.chat-below { position: absolute; left: 50%; bottom: var(--s-2); transform: translateX(-50%); display: inline-flex; align-items: center; gap: var(--s-1); height: 24px; padding: 0 var(--s-2h); border-radius: var(--r-pill); background: var(--float); border: 1px solid var(--line-strong); box-shadow: var(--shadow-float); color: var(--text); font-size: var(--fs-label); white-space: nowrap; cursor: pointer; }
+.chat-below > .lucide { width: 13px; height: 13px; }
+/* the box he writes in: a field of the kit, tall enough for a pasted function */
+.chat-box { flex: none; display: grid; gap: var(--s-1h); width: min(100%, 760px); margin: 0 auto; padding: var(--s-2h) var(--s-2) var(--s-1h) var(--s-3); background: var(--ground); border: 1px solid var(--line-strong); border-radius: var(--r-panel); }
+.chat-box:has(.chat-input:focus-visible) { border-color: var(--accent); }
+.chat-input { display: block; width: 100%; max-height: 168px; padding: 0; resize: none; overflow-y: auto; background: none; border: 0; outline: 0; color: var(--text); line-height: 1.5; scrollbar-width: thin; scrollbar-color: var(--line-strong) transparent; }
+.chat-input::placeholder { color: var(--text-3); }
+.chat-box-row { display: flex; align-items: center; gap: var(--s-2); margin-left: calc(-1 * var(--s-1h)); }
+.chat-keys { display: inline-flex; align-items: center; gap: var(--s-3); min-width: 0; margin-right: auto; overflow: hidden; color: var(--text-3); font-size: var(--fs-meta); white-space: nowrap; }
+.chat-keys > span { display: inline-flex; align-items: center; gap: var(--s-1); }
+.chat-shot-pick { position: relative; display: inline-block; }
+.chat-shot-pick > .icon-btn { position: absolute; top: -6px; right: -6px; border-radius: 50%; background: var(--float); border: 1px solid var(--line-strong); color: var(--text); }
+.chat-shot-loading { display: grid; place-items: center; color: var(--text-3); }
+.dock-view { margin-left: auto; }
+.dock-view button[disabled] { opacity: 0.45; cursor: default; }
+
 /* the New problem popover (from the dock's button, Ctrl+N) */
 .newp { display: grid; gap: 12px; width: 364px; max-width: 100%; }
 .newp .pick { max-height: 180px; overflow: auto; }
@@ -206,3 +297,24 @@ details.advice-card:not([open]) > .advice-head { margin-bottom: 0; }
 @keyframes splash-out { to { opacity: 0; } }
 @keyframes splash-rise { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: none; } }
 @keyframes splash-in { to { opacity: 1; } }
+/* pin, remove and hide on the cards (2026-12-15) */
+.visuals-bar { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s-2h); min-height: var(--control-h); }
+.visuals-count { color: var(--text-3); font-size: var(--fs-label); flex: none; margin-left: auto; }
+.visuals-draw { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s-1h); color: var(--text-3); font-size: var(--fs-label); }
+.visuals-draw > span { margin-right: var(--s-1); }
+.visuals-filter { flex: 1; min-width: 120px; max-width: 180px; }
+.visuals-none { margin: 0; color: var(--text-3); font-size: var(--fs-label); }
+.visuals-tools, .advice-tools { display: flex; align-items: center; flex: none; }
+.card-pin.is-on { color: var(--text); }
+.card-pin.is-on .lucide { fill: currentColor; }
+.advice-tools { margin-left: var(--s-1); }
+.advice-card.is-locked .advice-tools { margin-left: auto; }
+.advice-hidden { flex: none; color: var(--text-2); font-size: var(--fs-label); }
+.advice-hidden > summary { display: flex; align-items: center; gap: var(--s-2); cursor: pointer; list-style: none; min-height: var(--control-h); }
+.advice-hidden > summary::-webkit-details-marker { display: none; }
+.advice-hidden ul { margin: 0; padding: 0; list-style: none; display: grid; gap: var(--s-1); }
+.advice-hidden li { display: flex; align-items: center; gap: var(--s-2); min-width: 0; padding: var(--s-1) var(--s-1) var(--s-1) var(--pad); border: 1px solid var(--line); border-radius: var(--r-control); }
+.advice-hidden-title { min-width: 0; flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text); }
+/* a dock at its narrowest has no room for the time beside the chip, the title and two buttons: the title wins */
+.advice-card { container-type: inline-size; }
+@container (max-width: 359px) { .advice-time { display: none; } .advice-tools { margin-left: auto; } }

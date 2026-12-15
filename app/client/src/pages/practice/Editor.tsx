@@ -5,10 +5,11 @@ import * as monaco from 'monaco-editor/editor/editor.api';
 import EditorWorker from 'monaco-editor/editor/editor.worker?worker';
 import { forwardRef, useEffect, useImperativeHandle, useRef } from 'react';
 import { loadMonaco } from '../../ui';
+import { EDITOR_PREFS, editorPrefs } from './editorPrefs';
 
 (self as any).MonacoEnvironment = { getWorker: () => new EditorWorker() };
 
-// font and size come from the design tokens (styles/tokens.css); the "gym" theme comes from the kit (ui/monaco.ts)
+// the font comes from the design tokens (styles/tokens.css), its size and the cursor from Settings (editorPrefs.ts); the "gym" theme comes from the kit (ui/monaco.ts)
 const token = (name: string) => getComputedStyle(document.documentElement).getPropertyValue(name).trim();
 
 export interface Diagnostic {
@@ -51,8 +52,7 @@ export const Editor = forwardRef<EditorHandle, Props>(function Editor(props, ref
         language: 'cpp',
         theme: 'gym',
         automaticLayout: true,
-        fontSize: parseFloat(token('--fs-code')) || 12.5,
-        lineHeight: 20,
+        ...editorPrefs(),
         fontFamily: token('--mono'),
         fontLigatures: false, // <= and == paint as typed
         tabSize: 4,
@@ -72,9 +72,15 @@ export const Editor = forwardRef<EditorHandle, Props>(function Editor(props, ref
       ed.onDidChangeModelContent(() => { if (!swapping.current) latest.current.onChange(ed.getValue()); });
       ed.addCommand(monaco.KeyMod.CtrlCmd | monaco.KeyCode.Enter, () => latest.current.onRun());
       ed.addCommand(monaco.KeyMod.CtrlCmd | monaco.KeyMod.Shift | monaco.KeyCode.Enter, () => latest.current.onSubmit());
+      // Insert never switches to overwrite: he pressed it by accident and lost the bar cursor. Monaco 0.57 binds nothing to
+      // it (its input mode has no setter), and VS Code binds it to overwrite mode, so this keeps a later Monaco the same.
+      ed.addCommand(monaco.KeyCode.Insert, () => {});
     });
+    const prefs = () => editor.current?.updateOptions(editorPrefs()); // Settings changed the size or the cursor
+    addEventListener(EDITOR_PREFS, prefs);
     return () => {
       gone = true;
+      removeEventListener(EDITOR_PREFS, prefs);
       editor.current?.dispose();
       editor.current = null;
     };

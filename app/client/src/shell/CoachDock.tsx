@@ -12,15 +12,17 @@ import { api, onMessage, send } from '../api';
 import type { Boot } from '../App';
 import { BlockError, Button, Chip, confirmDialog, IconButton, Keys, Popover, Switch, toast, topicName } from '../ui';
 import {
-  BotMessageSquare, History, Lightbulb, Loader, Maximize2, Minimize2, PanelLeftClose, PanelLeftOpen, PanelRightClose, PanelRightOpen, Plus, RotateCw, ScanSearch, Send, Shapes, Sparkles, Unplug, X,
+  BotMessageSquare, CircleAlert, History, Lightbulb, Loader, Maximize2, MessageSquare, Minimize2, PanelLeftClose, PanelLeftOpen, PanelRightClose, PanelRightOpen, Plus, RotateCw, ScanSearch, Send, Shapes, Sparkles,
+  SquareTerminal, Unplug, X,
 } from '../ui/icons';
 import { Divider, useStored } from '../util';
 import { Advice } from './Advice';
+import { Chat, type ChatHandle } from './Chat';
 import { type VisualCard, Visuals } from './Visuals';
 import type { Side } from './layout';
 import { SHORTCUTS } from './shortcuts';
 
-interface Status { available: boolean; running?: boolean; ready?: boolean; busy: boolean; pending?: string[]; reason?: string }
+export interface Status { available: boolean; running?: boolean; ready?: boolean; asks?: boolean; busy: boolean; pending?: string[]; reason?: string }
 interface TopicRow { topic: string; mastery: number; practised: boolean }
 export interface DockHandle { hint(): void; newProblem(): void }
 export interface TabInfo { id: string; title: string; live: boolean }
@@ -28,16 +30,16 @@ const MAX_TABS = 3; // = MAX_TABS in server/tabs.ts
 
 const token = (name: string) => getComputedStyle(document.documentElement).getPropertyValue(name).trim();
 /** What the busy coach is doing, from the last thing asked of it. Typing into the terminal yourself shows "Working". */
-const VERB: Record<string, string> = { review: 'Reviewing', new: 'Writing a problem', hint: 'Writing a hint', resume: 'Resuming', restart: 'Starting' };
+const VERB: Record<string, string> = { review: 'Reviewing', new: 'Writing a problem', hint: 'Writing a hint', visual: 'Drawing', resume: 'Resuming', restart: 'Starting' };
 
-/** [mark, word]: off = red ring, busy = loader glyph, idle = dot. */
-function stateOf(s: Status, last: string): ['off' | 'busy' | 'idle', string] {
+/** [mark, word]: off = red ring, ask = a question only its terminal shows, busy = loader glyph, idle = dot. */
+function stateOf(s: Status, last: string): ['off' | 'ask' | 'busy' | 'idle', string] {
   if (!s.available || !s.running) return ['off', 'Unavailable'];
-  if (!s.ready) return ['busy', 'Starting'];
+  if (!s.ready) return s.asks ? ['ask', 'Needs you'] : ['busy', 'Starting'];
   return s.busy ? ['busy', VERB[last] ?? 'Working'] : ['idle', 'Idle'];
 }
 const Mark = ({ state }: { state: string }) =>
-  state === 'busy' ? <Loader className="spin" aria-hidden="true" /> : <i className={`dot${state === 'off' ? ' dot-off' : ''}`} aria-hidden="true" />;
+  state === 'busy' ? <Loader className="spin" aria-hidden="true" /> : state === 'ask' ? <CircleAlert aria-hidden="true" /> : <i className={`dot${state === 'off' ? ' dot-off' : ''}`} aria-hidden="true" />;
 
 /** Mastery bin of a topic, as in the dashboard: never practised = hatch, then 0 / 1-19 / ... / 80-100. */
 const bin = (t: TopicRow) => (!t.practised ? 'is-never' : t.mastery === 0 ? 'h0' : `h${Math.min(5, Math.floor(t.mastery / 20) + 1)}`);
@@ -194,32 +196,53 @@ export function CoachDock({ ref, boot, problem, side, open, full, width, reviews
   const [tabs, setTabs] = useState<TabInfo[]>(boot.tabs);
   const [active, setActive] = useStored('dock.tab', 'coach', (v) => typeof v === 'string');
   const current = active === 'advice' || active === 'visuals' || tabs.some((t) => t.id === active) ? active : 'coach';
+  // The coach is a chat or its own terminal (owner, 2026-12-15): two views of one conversation. The terminal stays mounted
+  // behind the chat, so the program under it always has a screen of the pane's size.
+  const [view, setView] = useStored<'chat' | 'term'>('coach.view', 'chat', (v) => v === 'chat' || v === 'term');
+  const [chatOk, setChatOk] = useState(true); // false: this agent's conversations cannot be read, its terminal is all there is
+  const coachView = chatOk ? view : 'term';
+  // The whole window (owner, 2026-12-15: "full screen chat ui is not good"): the chat keeps its reading column and the
+  // drawings or the advice stand beside it. A narrower window has no room for both: one column, as in the dock.
+  const beside = open && full && innerWidth >= 1200 && current === 'coach' && coachView === 'chat' && !!status.available && !!status.running;
+  const [besideTab, setBesideTab] = useStored<'visuals' | 'advice'>('coach.beside', 'visuals', (v) => v === 'visuals' || v === 'advice');
+  const adviceShown = current === 'advice' || (beside && besideTab === 'advice');
+  const visualsShown = current === 'visuals' || (beside && besideTab === 'visuals');
+  const chat = useRef<ChatHandle>(null);
+  /** Give the keyboard to what a tab shows: the chat box, or the tab's terminal. */
+  const focusTab = (id: string) => (id === 'coach' && coachView === 'chat' ? chat.current?.focus() : terms.current.get(id)?.focus());
+  const viewed = useRef(coachView);
+  useEffect(() => { // he switched the view: the keyboard goes with it
+    if (viewed.current === coachView) return;
+    viewed.current = coachView;
+    if (open && current === 'coach') focusTab('coach');
+  }); // eslint-disable-line react-hooks/exhaustive-deps
   // Advice (2026-12-08): "New" while a card has changed since he last had the tab open
   const [adviceLatest, setAdviceLatest] = useState<string | null>(null);
   const [adviceSeen, setAdviceSeen] = useStored('advice.seen', 0, (v) => typeof v === 'number');
-  const adviceNew = !!adviceLatest && Date.parse(adviceLatest) > adviceSeen && !(open && current === 'advice');
+  const adviceNew = !!adviceLatest && Date.parse(adviceLatest) > adviceSeen && !(open && adviceShown);
   useEffect(() => {
-    if (open && current === 'advice' && adviceLatest) setAdviceSeen(Date.parse(adviceLatest));
-  }, [open, current, adviceLatest]); // eslint-disable-line react-hooks/exhaustive-deps
+    if (open && adviceShown && adviceLatest) setAdviceSeen(Date.parse(adviceLatest));
+  }, [open, adviceShown, adviceLatest]); // eslint-disable-line react-hooks/exhaustive-deps
   const adviceTip = adviceNew ? 'Advice: something new for you' : 'Advice: better ways and tricks for your problems';
   // Visuals (2026-12-12): "New" while the coach has drawn since he last had the tab open, and a toast with the way there
   const [visualsLatest, setVisualsLatest] = useState<VisualCard | null>(null);
   const [visualsSeen, setVisualsSeen] = useStored('visuals.seen', 0, (v) => typeof v === 'number');
   const visualsAt = visualsLatest ? Date.parse(visualsLatest.updated) : 0;
-  const visualsNew = visualsAt > visualsSeen && !(open && current === 'visuals');
+  const visualsNew = visualsAt > visualsSeen && !(open && visualsShown);
   useEffect(() => {
-    if (open && current === 'visuals' && visualsAt) setVisualsSeen(visualsAt);
-  }, [open, current, visualsAt]); // eslint-disable-line react-hooks/exhaustive-deps
+    if (open && visualsShown && visualsAt) setVisualsSeen(visualsAt);
+  }, [open, visualsShown, visualsAt]); // eslint-disable-line react-hooks/exhaustive-deps
   const visualsTip = visualsNew ? 'Visuals: the coach drew something' : 'Visuals: what the coach drew for you';
   const show = useRef((_id: string) => {}); // from a toast, clicked later: the tab is shown whatever the dock is doing by then
   show.current = (id) => (open ? pick(id) : openOn(id));
   const visualsTold = useRef<number | null>(null); // the newest drawing's time at the last load; null before the first: what is there at launch is not news
   const onVisual = (card: VisualCard | null) => {
     const at = card ? Date.parse(card.updated) : 0;
-    if (card && visualsTold.current !== null && at > visualsTold.current && !(open && current === 'visuals')) {
+    if (card && visualsTold.current !== null && at > visualsTold.current && !(open && (current === 'visuals' || (current === 'coach' && coachView === 'chat')))) { // the chat shows the drawing itself
       toast({ tone: 'info', message: <>The coach drew <b>{card.title}</b></>, action: { label: 'Show', run: () => show.current('visuals') } });
     }
-    visualsTold.current = at;
+    if (card && beside && visualsTold.current !== null && at > visualsTold.current) setBesideTab('visuals');
+    visualsTold.current = Math.max(visualsTold.current ?? 0, at); // a removed drawing that Undo brings back is not news
     setVisualsLatest(card);
   };
   useEffect(() => { // a button inside a drawing sent the coach a question: show the coach, or say where the answer will be
@@ -237,9 +260,19 @@ export function CoachDock({ ref, boot, problem, side, open, full, width, reviews
 
   /** Show a tab and give its terminal the keyboard (at once, or when a new tab's terminal exists). */
   const pick = (id: string) => {
-    if (id === current) return void terms.current.get(id)?.focus();
+    if (beside && (id === 'advice' || id === 'visuals')) return setBesideTab(id); // it stands beside the chat: the chat stays
+    if (id === current) return void focusTab(id);
     want.current = id;
     setActive(id);
+  };
+  /** A card named in the chat: shown beside it, or in its own tab, open and in sight. */
+  const showCard = (id: 'advice' | 'visuals', key: string) => {
+    pick(id);
+    requestAnimationFrame(() => {
+      const card = aside.current?.querySelector(`#${id}-panel [data-key="${CSS.escape(key)}"]`);
+      if (card instanceof HTMLDetailsElement) card.open = true;
+      card?.scrollIntoView({ block: 'start' });
+    });
   };
   /** From the collapsed rail: open the dock on that tab. */
   const openOn = (id: string) => {
@@ -249,22 +282,46 @@ export function CoachDock({ ref, boot, problem, side, open, full, width, reviews
   const onTerm = (id: string, t: Terminal | null) => {
     if (!t) return void terms.current.delete(id);
     terms.current.set(id, t);
-    if (want.current === id) { want.current = ''; t.focus(); }
+    if (want.current === id && !(id === 'coach' && coachView === 'chat')) { want.current = ''; t.focus(); }
   };
   useEffect(() => {
     const t = terms.current.get(current);
-    if (t && want.current === current) { want.current = ''; t.focus(); }
+    if (want.current === current && (t || (current === 'coach' && coachView === 'chat'))) { want.current = ''; focusTab(current); }
     // a narrow dock scrolls the tab strip: keep the open tab in sight
     aside.current?.querySelector('.dock-ctab.is-on')?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
   }, [current, tabs.length]);
-  // Ctrl+Tab and Ctrl+Shift+Tab move through the tabs, as in a browser; a collapsed dock opens first.
+  // Ctrl+Tab and Ctrl+Shift+Tab move through the tabs, Ctrl+1..8 picks one, Ctrl+9 the last, as in a browser; Ctrl+T opens a Claude tab, Ctrl+W closes the open
+  // one. A collapsed dock opens first, except for Ctrl+W: it never closes a tab he cannot see.
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (e.key !== 'Tab' || !e.ctrlKey || e.altKey || e.metaKey || document.querySelector('dialog[open]')) return;
-      e.preventDefault();
+      if (!e.ctrlKey || e.altKey || e.metaKey || document.querySelector('dialog[open]')) return;
+      // shortcut: takes Ctrl+T and Ctrl+W from the terminals too (Claude Code's task list toggle, delete word), pick other keys if he misses them
+      const isNew = e.key.toLowerCase() === 't' && !e.shiftKey;
+      const isClose = e.key.toLowerCase() === 'w' && !e.shiftKey;
+      const n = !e.shiftKey && /^Digit[1-9]$/.test(e.code) ? Number(e.code.slice(5)) : 0; // Ctrl+1..8 the nth tab, Ctrl+9 the last
+      if (e.key !== 'Tab' && !isNew && !isClose && !n) return;
+      e.preventDefault(); // for Ctrl+W also: the app window must not close on it (closing stops the server)
       e.stopPropagation();
+      if (isClose) {
+        if (!open || e.repeat) return;
+        if (tabs.some((t) => t.id === current)) closeTab(current);
+        else toast({ message: 'Ctrl+W closes Claude tabs only: the coach, Advice and Visuals stay' });
+        return;
+      }
       if (!open) onToggle();
-      const order = ['coach', 'advice', 'visuals', ...tabs.map((t) => t.id)];
+      if (isNew) {
+        if (e.repeat || !status.available) return;
+        if (tabs.length >= MAX_TABS) toast({ message: `At most ${MAX_TABS} Claude tabs: close one first` });
+        else newTab();
+        return;
+      }
+      const all = ['coach', 'advice', 'visuals', ...tabs.map((t) => t.id)];
+      if (n) {
+        const id = n === 9 ? all[all.length - 1] : all[n - 1];
+        if (id) pick(id);
+        return;
+      }
+      const order = beside ? all.filter((id) => id !== 'advice' && id !== 'visuals') : all; // those two are in sight already
       pick(order[(order.indexOf(current) + (e.shiftKey ? -1 : 1) + order.length) % order.length]);
     };
     addEventListener('keydown', onKey, true);
@@ -277,7 +334,7 @@ export function CoachDock({ ref, boot, problem, side, open, full, width, reviews
     const a = document.activeElement;
     if (a && a !== document.body && !aside.current?.contains(a)) return;
     if (!open) aside.current?.querySelector<HTMLElement>('.dock-tab')?.focus();
-    else if (terms.current.get(current)) terms.current.get(current)!.focus();
+    else if (terms.current.get(current) || (current === 'coach' && coachView === 'chat')) focusTab(current);
     else aside.current?.querySelector<HTMLElement>(current === 'advice' ? '.advice' : current === 'visuals' ? '.visuals' : '[data-action="dock-collapse"]')?.focus();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open]);
@@ -309,34 +366,34 @@ export function CoachDock({ ref, boot, problem, side, open, full, width, reviews
     <aside ref={aside} className={`dock ${open ? 'is-open' : 'is-collapsed'}`} aria-label="Coach" data-state={state}
       style={open && width && !full ? { width } : undefined}>
       {open && <Divider label="Resize the coach" onDrag={(d) => onResize(left ? d : -d)} onDragTo={onResizeTo} onDragEnd={onResizeEnd} />}
-      <div className="dock-panel" hidden={!open}>
+      <div className={`dock-panel${beside ? ' has-beside' : ''}`} hidden={!open}>
         <header className="dock-head">
           <div className="dock-tabs" role="tablist" aria-label="Coach and Claude tabs" onWheel={(e) => { e.currentTarget.scrollLeft += e.deltaY; }}>
             <span className={`dock-ctab${current === 'coach' ? ' is-on' : ''}`}>
-              <button type="button" role="tab" aria-selected={current === 'coach'} data-action="tab-coach" data-tip="The coach" data-kbd={SHORTCUTS.tabs} onClick={() => pick('coach')}>
-                <BotMessageSquare aria-hidden="true" />Coach
+              <button type="button" role="tab" aria-selected={current === 'coach'} aria-label="Coach" data-action="tab-coach" data-tip="The coach" data-kbd="Ctrl+1" onClick={() => pick('coach')}>
+                <BotMessageSquare aria-hidden="true" /><span className="dock-ctab-word">Coach</span>
               </button>
               <span className={`pill pill-${state}`} role="status" aria-label={`${word}${queued}`}><Mark state={state} /><span className="pill-word">{word}{queued}</span></span>
             </span>
             <span className={`dock-ctab${current === 'advice' ? ' is-on' : ''}`}>
-              <button type="button" role="tab" aria-selected={current === 'advice'} aria-controls="advice-panel" data-action="tab-advice" data-tip={adviceTip} data-kbd={SHORTCUTS.tabs} onClick={() => pick('advice')}>
-                <Sparkles aria-hidden="true" />Advice{adviceNew && <Chip className="advice-new">New</Chip>/* a word: the coach's Idle dot sits beside it */}
+              <button type="button" role="tab" aria-selected={current === 'advice'} aria-controls="advice-panel" aria-label={adviceNew ? 'Advice, new' : 'Advice'} data-action="tab-advice" data-tip={adviceTip} data-kbd="Ctrl+2" onClick={() => pick('advice')}>
+                <Sparkles aria-hidden="true" /><span className="dock-ctab-word">Advice</span>{adviceNew && <Chip className="advice-new">New</Chip>}
               </button>
             </span>
             <span className={`dock-ctab${current === 'visuals' ? ' is-on' : ''}`}>
-              <button type="button" role="tab" aria-selected={current === 'visuals'} aria-controls="visuals-panel" data-action="tab-visuals" data-tip={visualsTip} data-kbd={SHORTCUTS.tabs} onClick={() => pick('visuals')}>
-                <Shapes aria-hidden="true" />Visuals{visualsNew && <Chip className="advice-new">New</Chip>}
+              <button type="button" role="tab" aria-selected={current === 'visuals'} aria-controls="visuals-panel" aria-label={visualsNew ? 'Visuals, new' : 'Visuals'} data-action="tab-visuals" data-tip={visualsTip} data-kbd="Ctrl+3" onClick={() => pick('visuals')}>
+                <Shapes aria-hidden="true" /><span className="dock-ctab-word">Visuals</span>{visualsNew && <Chip className="advice-new">New</Chip>}
               </button>
             </span>
-            {tabs.map((t) => (
+            {tabs.map((t, i) => (
               <span key={t.id} className={`dock-ctab${current === t.id ? ' is-on' : ''}`}>
-                <button type="button" role="tab" aria-selected={current === t.id} data-tab={t.id} data-kbd={SHORTCUTS.tabs} onClick={() => pick(t.id)}
+                <button type="button" role="tab" aria-selected={current === t.id} data-tab={t.id} data-kbd={`Ctrl+${i + 4}`} onClick={() => pick(t.id)}
                   data-tip={t.live ? 'Claude Code on the app' : 'Claude Code ended: press Enter in it to open the chat again'}>{t.title}</button>
-                <button type="button" className="dock-ctab-x" data-action="tab-close" aria-label={`Close ${t.title}`} data-tip={`Close ${t.title}`} onClick={() => closeTab(t.id)}><X aria-hidden="true" /></button>
+                <button type="button" className="dock-ctab-x" data-action="tab-close" aria-label={`Close ${t.title}`} data-tip={`Close ${t.title}`} data-kbd={SHORTCUTS.closeTab} onClick={() => closeTab(t.id)}><X aria-hidden="true" /></button>
               </span>
             ))}
           </div>
-          <IconButton icon={Plus} label={tabs.length >= MAX_TABS ? `At most ${MAX_TABS} Claude tabs` : 'New Claude tab: Claude Code on the app'} data-action="tab-new"
+          <IconButton icon={Plus} label={tabs.length >= MAX_TABS ? `At most ${MAX_TABS} Claude tabs` : 'New Claude tab: Claude Code on the app'} kbd={SHORTCUTS.newTab} data-action="tab-new"
             disabled={!status.available || tabs.length >= MAX_TABS} onClick={newTab} />
           <span className="dock-head-actions">
             <IconButton icon={History} label="Resume the last conversation" data-action="coach-resume" disabled={!status.available} onClick={() => void ask('resume')} />
@@ -350,9 +407,21 @@ export function CoachDock({ ref, boot, problem, side, open, full, width, reviews
           <Button icon={ScanSearch} tip="Review my last submission" disabled={!status.available} onClick={() => void ask('review')}>Review</Button>
           {open && <Popover {...newProps} align="end" tip="New problem">{newPanel}</Popover>}
         </div>
+        {beside && (
+          <div className="beside-head">
+            <div className="seg" role="group" aria-label="Beside the chat">
+              <button type="button" className={besideTab === 'advice' ? 'is-on' : ''} aria-pressed={besideTab === 'advice'} data-action="beside-advice" data-tip={adviceTip} onClick={() => setBesideTab('advice')}>
+                <Sparkles aria-hidden="true" />Advice{adviceNew && <Chip className="advice-new">New</Chip>}
+              </button>
+              <button type="button" className={besideTab === 'visuals' ? 'is-on' : ''} aria-pressed={besideTab === 'visuals'} data-action="beside-visuals" data-tip={visualsTip} onClick={() => setBesideTab('visuals')}>
+                <Shapes aria-hidden="true" />Visuals{visualsNew && <Chip className="advice-new">New</Chip>}
+              </button>
+            </div>
+          </div>
+        )}
         {current !== 'coach' ? null : !status.available ? (
           <div className="dock-off">
-            <BlockError icon={Unplug} title="The embedded terminal is not available" detail={status.reason}
+            <BlockError icon={Unplug} title="The coach is unavailable" detail={status.reason}
               action={<Button size="sm" onClick={() => void ask('external')}>Open in a terminal</Button>} />
           </div>
         ) : !status.running && (
@@ -364,15 +433,28 @@ export function CoachDock({ ref, boot, problem, side, open, full, width, reviews
         <div className="term-stack">
           {status.available && (
             <>
-              <Term open={open} shown={current === 'coach'} onTerm={onTerm} />
+              <Term open={open} shown={current === 'coach' && coachView === 'term'} onTerm={onTerm} />
               {tabs.map((t) => <Term key={t.id} tab={t.id} open={open} shown={current === t.id} onTerm={onTerm} />)}
             </>
           )}
-          <Advice shown={current === 'advice'} problem={problem} onLatest={setAdviceLatest} onCoach={() => pick('coach')} />
-          <Visuals shown={current === 'visuals'} onLatest={onVisual} onCoach={() => pick('coach')} />
+          <Chat ref={chat} shown={current === 'coach' && coachView === 'chat'} status={status} onTerminal={() => setView('term')} beside={beside} onCard={showCard} onSupport={setChatOk} />
+          <Advice shown={adviceShown} beside={beside} problem={problem} onLatest={setAdviceLatest} onCoach={() => pick('coach')} />
+          <Visuals shown={visualsShown} beside={beside} onLatest={onVisual} off={!status.available} onDraw={(what) => void ask('visual', { text: what })} />
         </div>
         <footer className="dock-foot">
           <Switch checked={reviews} onChange={onReviews} tip="The coach reviews every submission">Auto-review</Switch>
+          {current === 'coach' && status.available && (
+            <div className="seg dock-view" role="group" aria-label="How the coach is shown">
+              <button type="button" className={coachView === 'chat' ? 'is-on' : ''} aria-pressed={coachView === 'chat'} disabled={!chatOk} data-action="coach-view-chat"
+                data-tip={chatOk ? 'Talk to the coach in a chat' : 'The chat can follow Claude Code, Codex and Gemini CLI: this agent talks in its terminal'} onClick={() => setView('chat')}>
+                <MessageSquare aria-hidden="true" />Chat
+              </button>
+              <button type="button" className={coachView === 'term' ? 'is-on' : ''} aria-pressed={coachView === 'term'} data-action="coach-view-term"
+                data-tip="The same conversation in the coach's own terminal" onClick={() => setView('term')}>
+                <SquareTerminal aria-hidden="true" />Terminal
+              </button>
+            </div>
+          )}
         </footer>
       </div>
       {!open && (
@@ -382,16 +464,16 @@ export function CoachDock({ ref, boot, problem, side, open, full, width, reviews
             aria-label={`Coach, ${word}: open`} onClick={() => openOn('coach')}>
             <Mark state={state} /><span>Coach</span>
           </button>
-          <button type="button" className={`dock-tab${current === 'advice' ? ' is-on' : ''}`} data-action="rail-advice" data-tip={`${adviceTip} · open`} data-kbd={SHORTCUTS.tabs}
+          <button type="button" className={`dock-tab${current === 'advice' ? ' is-on' : ''}`} data-action="rail-advice" data-tip={`${adviceTip} · open`} data-kbd="Ctrl+2"
             aria-label={`Advice${adviceNew ? ', something new' : ''}: open`} onClick={() => openOn('advice')}>
             <Sparkles aria-hidden="true" /><span>Advice{adviceNew && <> · <b className="advice-rail-new">new</b></>}</span>
           </button>
-          <button type="button" className={`dock-tab${current === 'visuals' ? ' is-on' : ''}`} data-action="rail-visuals" data-tip={`${visualsTip} · open`} data-kbd={SHORTCUTS.tabs}
+          <button type="button" className={`dock-tab${current === 'visuals' ? ' is-on' : ''}`} data-action="rail-visuals" data-tip={`${visualsTip} · open`} data-kbd="Ctrl+3"
             aria-label={`Visuals${visualsNew ? ', something new' : ''}: open`} onClick={() => openOn('visuals')}>
             <Shapes aria-hidden="true" /><span>Visuals{visualsNew && <> · <b className="advice-rail-new">new</b></>}</span>
           </button>
-          {tabs.map((t) => (
-            <button key={t.id} type="button" className={`dock-tab${current === t.id ? ' is-on' : ''}`} data-tab={t.id} data-tip={`${t.title} · open`} data-kbd={SHORTCUTS.tabs}
+          {tabs.map((t, i) => (
+            <button key={t.id} type="button" className={`dock-tab${current === t.id ? ' is-on' : ''}`} data-tab={t.id} data-tip={`${t.title} · open`} data-kbd={`Ctrl+${i + 4}`}
               aria-label={`${t.title}: open`} onClick={() => openOn(t.id)}>
               <span>{t.title}</span>
             </button>

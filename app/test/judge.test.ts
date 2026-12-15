@@ -40,8 +40,10 @@ test('seed problems are built ready by the pipeline', () => {
 });
 
 test('AC: a correct solution in his style (cin/cout, endl)', async () => {
-  const code = ref(P1, 'solution.cpp').replace('"\\n"', 'endl');
+  // his style: plain cin and endl, without the reference's fast-input lines
+  const code = ref(P1, 'solution.cpp').replace(/\n\s*ios::sync_with_stdio\(false\);\n\s*cin\.tie\(nullptr\);/, '').replace('"\\n"', 'endl');
   assert.match(code, /endl/);
+  assert.doesNotMatch(code, /sync_with_stdio/);
   const r = await judge(P1, code, 'all');
   assert.equal(r.verdict, 'AC');
   assert.equal(r.passed, r.total);
@@ -67,10 +69,12 @@ test('TLE: an infinite loop is killed and judging stops', async () => {
 });
 
 test('RE: an out-of-bounds write crashes, and the sanitizer names the line', async () => {
-  const r = await judge(P1, body('    arr[n + 50000000] = 1;\n    cout << arr[0] << endl;'), 'samples');
+  // 2^47 bytes past the end, beyond the user address space, so it crashes on every system (200 MB past landed in
+  // mapped memory on a Mac and ran on)
+  const r = await judge(P1, body('    arr[n + (1LL << 45)] = 1;\n    cout << arr[0] << endl;'), 'samples');
   assert.equal(r.verdict, 'RE');
   assert.equal(r.tests[0].status, 're');
-  assert.equal(r.tests[0].detail, 'SIGSEGV');
+  assert.match(r.tests[0].detail ?? '', /^SIG(SEGV|BUS)$/); // Linux reports an address past the address space as SIGBUS
   assert.match(r.sanitizer ?? '', /main\.cpp:9/);
 });
 
@@ -109,7 +113,7 @@ test('Appendix D programs compile and show the uninitialised-variable warning', 
   }
 });
 
-test('memory limit: a 1 GB allocation fails under the 256 MB limit', async () => {
+test('memory limit: a 1 GB allocation fails under the 256 MB limit', { skip: process.platform === 'darwin' && 'macOS: no prlimit, the memory limit is not enforced' }, async () => {
   const r = await judge(P1, body('    vector<long long> big(134217728, 1);\n    cout << big[n] << endl;'), 'samples');
   assert.equal(r.verdict, 'RE');
 });
@@ -123,7 +127,7 @@ test('output limit: endless printing is stopped', async () => {
 test('judged programs have no network and cannot write outside their temp dir', async () => {
   const marker = path.join(GYM_DIR, 'escaped.txt');
   const code = body(`    ofstream f("${marker}"); f << "x"; f.close();
-    cout << (system("getent hosts example.com > /dev/null 2>&1") == 0 ? "net" : "nonet") << endl;`);
+    cout << (system("${process.platform === 'darwin' ? 'curl -s -m 5 -o /dev/null http://example.com' : 'getent hosts example.com > /dev/null 2>&1'}") == 0 ? "net" : "nonet") << endl;`);
   const r = await runSamples(P1, code, '1 1\n1\n1\n');
   assert.equal(fs.existsSync(marker), false, 'write outside the temp dir was blocked');
   assert.match(r.custom!.got!, /nonet/);

@@ -4,15 +4,20 @@ body { overflow: auto; font-size: var(--ph-fs-body); }
 .ph { display: flex; flex-direction: column; gap: 14px; max-width: 560px; margin: 0 auto; padding: 4px var(--ph-pad) 32px; }
 .ph .lucide { width: 20px; height: 20px; }
 
-.ph-head { display: flex; align-items: center; gap: 10px; min-height: 56px; }
-.ph-head h1 { flex: 1; font-size: var(--ph-fs-title); font-weight: 600; }
-.ph-stamp { display: flex; flex-direction: column; align-items: flex-end; color: var(--text-3); font-size: var(--ph-fs-meta); }
+.ph-head { display: flex; align-items: center; gap: 6px; min-height: 56px; }
+.ph-title { display: grid; flex: 1; min-width: 0; margin-left: 4px; }
+.ph-head h1 { font-size: var(--ph-fs-title); font-weight: 600; line-height: 1.2; }
+.ph .ph-mark { flex: none; width: 28px; height: 28px; }
+.ph-mark-out { fill: var(--accent); }
+.ph-mark-in { fill: var(--heat-3); }
+.ph-stamp { display: flex; flex-wrap: wrap; column-gap: 8px; color: var(--text-3); font-size: var(--ph-fs-meta); }
 .ph-err { display: inline-flex; align-items: center; gap: 4px; color: var(--wa); }
 .ph .ph-err .lucide { width: 14px; height: 14px; }
 .ph-icon { display: grid; place-items: center; width: var(--ph-target); height: var(--ph-target); border-radius: var(--ph-r-sm); color: var(--text-2); }
 .ph-icon:active { background: var(--hover); }
 
-.ph-warn { display: flex; align-items: center; gap: 12px; padding: 10px 10px 10px 14px; border: 1px solid var(--tle); border-radius: var(--ph-r); background: var(--tle-bg); }
+.ph-warn { display: flex; align-items: center; gap: 12px; padding: 10px 10px 10px 14px; border: 1px solid var(--line-strong); border-radius: var(--ph-r); background: var(--raised); }
+.ph-warn[role="alert"] { border-color: var(--wa); background: var(--wa-bg); } /* nothing rings until he allows it */
 .ph-warn p { flex: 1; font-size: var(--ph-fs-label); line-height: 1.35; }
 
 .ph-btn { display: inline-flex; align-items: center; justify-content: center; min-height: var(--ph-target); padding: 0 16px; border: 1px solid var(--line-strong); border-radius: var(--ph-r-sm); background: var(--raised); font-weight: 500; }
@@ -25,8 +30,6 @@ body { overflow: auto; font-size: var(--ph-fs-body); }
 .ph-alarm-row { position: relative; display: flex; align-items: center; gap: 12px; min-height: var(--ph-target); }
 .ph-alarm b { display: block; font-size: var(--ph-fs-emph); font-weight: 600; }
 .ph-alarm small { display: block; margin-top: 2px; color: var(--text-2); font-size: var(--ph-fs-label); }
-.ph-alarm small.is-bad { display: flex; align-items: center; gap: 4px; color: var(--wa); }
-.ph .ph-alarm small .lucide { width: 14px; height: 14px; }
 .ph-alarm input { position: absolute; width: 1px; height: 1px; opacity: 0; }
 .ph-switch { position: relative; flex: none; width: 48px; height: 28px; border-radius: var(--r-pill); background: var(--line-strong); }
 .ph-switch::after { content: ''; position: absolute; top: 3px; left: 3px; width: 22px; height: 22px; border-radius: 50%; background: var(--text-2); }
@@ -34,14 +37,16 @@ body { overflow: auto; font-size: var(--ph-fs-body); }
 .ph-alarm input:checked + .ph-switch::after { left: 23px; background: var(--on-accent); }
 .ph-alarm input:focus-visible + .ph-switch { outline: 2px solid var(--accent); outline-offset: 2px; }
 
-.ph-picks { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
-/* the laptop's tick-box chips (dashboard.css, .cal-src): on = a ticked box and ink on a raised chip, off = an empty box
-   and dimmed ink on no fill. No chalk: four chalk fills would outshout the one chalk action. */
-.ph-chip { display: inline-flex; align-items: center; gap: 6px; min-width: 0; min-height: var(--ph-target); padding: 0 10px 0 8px; border: 1px solid var(--line); border-radius: var(--r-pill); color: var(--text-3); font-size: var(--ph-fs-label); }
-.ph-chip i { display: grid; flex: none; place-items: center; width: 18px; height: 18px; border-radius: var(--r-chip); box-shadow: inset 0 0 0 1.5px var(--text-3); }
-.ph-chip[aria-pressed="true"] { background: var(--raised); color: var(--text); }
-.ph-chip[aria-pressed="true"] i { color: var(--text); }
-.ph .ph-chip i .lucide { width: 14px; height: 14px; stroke-width: 2.5; }
+.ph-picks { display: grid; grid-template-columns: repeat(4, minmax(var(--ph-target), 1fr)) auto; gap: 6px; }
+/* on = a raised chip, the logo in its colour and a tick; off = a dashed outline and a faded logo. No chalk: four chalk
+   fills would outshout the one chalk action. */
+.ph-chip { position: relative; display: grid; place-items: center; min-width: 0; min-height: var(--ph-target); padding: 0 8px; border: 1px dashed var(--line-strong); border-radius: var(--ph-r-sm); color: var(--text-3); font-size: var(--ph-fs-label); font-weight: 500; white-space: nowrap; }
+.ph .ph-chip .ph-logo { width: 20px; height: 20px; opacity: 0.4; }
+.ph-chip[aria-pressed="true"] { border: 1px solid var(--line-strong); background: var(--raised); color: var(--text); }
+.ph .ph-chip[aria-pressed="true"] .ph-logo { opacity: 1; }
+.ph .ph-chip .lucide { position: absolute; top: 3px; right: 3px; width: 11px; height: 11px; stroke-width: 3; color: var(--text); }
+.ph-chip-rated { padding: 0 10px; }
+@media (max-width: 359px) { .ph-picks { grid-template-columns: repeat(4, minmax(var(--ph-target), 1fr)); } .ph-chip-rated { grid-column: 1 / -1; } }
 
 .ph-list h2 { padding: 14px 0 6px; color: var(--text-3); font-size: var(--ph-fs-label); font-weight: 500; }
 .ph-list ul { margin: 0; padding: 0; list-style: none; border-top: 1px solid var(--line); }
@@ -51,13 +56,17 @@ body { overflow: auto; font-size: var(--ph-fs-body); }
 .ph-when small { color: var(--text-2); font-size: var(--ph-fs-meta); }
 .ph-main { display: grid; align-content: center; min-width: 0; min-height: var(--ph-target); }
 .ph-main b { display: -webkit-box; overflow: hidden; font-weight: 500; overflow-wrap: anywhere; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
-.ph-main small { color: var(--text-3); font-size: var(--ph-fs-meta); }
+.ph-main small { display: flex; flex-wrap: wrap; column-gap: 8px; color: var(--text-3); font-size: var(--ph-fs-meta); }
+.ph-pf { display: inline-flex; align-items: center; gap: 4px; vertical-align: bottom; }
+.ph-main small em { color: var(--text-2); font-style: normal; font-weight: 600; }
 .ph-bell { display: grid; place-items: center; width: var(--ph-target); height: var(--ph-target); border-radius: var(--ph-r-sm); color: var(--text); }
 .ph-bell[aria-pressed="false"], .ph-bell:disabled, .ph-bell.is-late { color: var(--text-3); }
 .ph-bell:active { background: var(--hover); }
 
 .ph-empty { display: grid; justify-items: center; gap: 12px; padding: 32px 0; color: var(--text-2); text-align: center; }
-.ph-test { justify-self: start; }
+/* nothing here yet: a dashed outline (DESIGN.md 2) */
+.ph-empty-mark { display: grid; place-items: center; width: 64px; height: 64px; border: 1.5px dashed var(--line-strong); border-radius: 50%; color: var(--text-3); }
+.ph .ph-empty-mark .lucide { width: 26px; height: 26px; }
 
 /* the update card (Update.tsx): a newer release with an .apk */
 .ph-update { display: grid; gap: 6px; padding: 8px 8px 12px 14px; border: 1px solid var(--line-strong); border-radius: var(--ph-r); background: var(--surface); }
@@ -66,3 +75,92 @@ body { overflow: auto; font-size: var(--ph-fs-body); }
 .ph-update small { color: var(--text-2); font-size: var(--ph-fs-label); }
 .ph-update ul { margin: 0; padding: 0 6px 0 18px; color: var(--text-2); font-size: var(--ph-fs-label); line-height: 1.4; }
 .ph-update-foot { display: flex; justify-content: flex-end; gap: 8px; padding: 4px 6px 0 0; }
+
+/* platform logos (Simple Icons via client/src/ui/platform-paths.ts) in their own colours */
+.ph .ph-logo { flex: none; width: 14px; height: 14px; }
+.ph-pf-leetcode { color: var(--pf-leetcode); } .ph-pf-codeforces { color: var(--pf-codeforces); }
+.ph-pf-codechef { color: var(--pf-codechef); } .ph-pf-hackerrank { color: var(--pf-hackerrank); }
+
+/* the next contest: its countdown is the biggest thing on the screen; the bell says if it rings and when */
+.ph-hero { display: grid; gap: 6px; padding: 14px 14px 12px; border: 1px solid var(--line-strong); border-radius: var(--ph-r); background: var(--surface); }
+.ph-hero-top { display: flex; align-items: center; gap: 6px; color: var(--text-2); font-size: var(--ph-fs-label); }
+.ph-hero-name { display: -webkit-box; overflow: hidden; min-height: var(--ph-target); align-content: center; font-size: var(--ph-fs-emph); font-weight: 600; overflow-wrap: anywhere; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
+.ph-hero-foot { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.ph-count { font-size: var(--ph-fs-title); font-weight: 600; }
+.ph-ring { display: inline-flex; align-items: center; gap: 6px; min-height: 32px; padding: 0 12px 0 10px; border: 1px solid var(--line); border-radius: var(--r-pill); color: var(--text-3); font-size: var(--ph-fs-label); }
+.ph-ring.is-on { background: var(--raised); border-color: var(--line-strong); color: var(--text); font-weight: 600; }
+.ph .ph-ring .lucide { width: 16px; height: 16px; }
+
+/* About: the mark, the version, the laptop app, the platforms' contest pages */
+.ph-about { display: grid; gap: 10px; margin-top: 16px; }
+.ph-about-head { display: flex; align-items: center; gap: 10px; }
+.ph-about-head b { display: block; font-weight: 600; }
+.ph-about-head small { color: var(--text-3); font-size: var(--ph-fs-meta); }
+.ph-about .ph-btn { gap: 8px; padding: 0 14px; font-size: var(--ph-fs-label); }
+.ph .ph-about .ph-btn .lucide { width: 16px; height: 16px; }
+.ph-links { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.ph-link { display: flex; align-items: center; gap: 8px; min-width: 0; min-height: var(--ph-target); padding: 0 12px; border: 1px solid var(--line); border-radius: var(--ph-r-sm); color: var(--text-2); font-size: var(--ph-fs-label); }
+.ph-link:active { background: var(--hover); }
+.ph .ph-link .ph-logo { width: 16px; height: 16px; }
+.ph .ph-link .lucide { width: 14px; height: 14px; margin-left: auto; color: var(--text-3); }
+
+/* the settings sheet: comes up from the bottom over a dimmed page; the scrim or the cross closes it */
+.ph-scrim { position: fixed; inset: 0; z-index: 10; background: var(--ground); opacity: 0.7; animation: ph-fade var(--t-med) var(--ease); }
+.ph-sheet { position: fixed; inset: auto 0 0; z-index: 11; display: grid; gap: 12px; max-width: 560px; max-height: 88vh; margin: 0 auto; overflow-y: auto;
+  padding: 4px var(--ph-pad) 24px; border: 1px solid var(--line-strong); border-bottom: 0; border-radius: var(--ph-r) var(--ph-r) 0 0; background: var(--surface);
+  animation: ph-up var(--t-med) var(--ease); }
+.ph-set-note { color: var(--text-2); font-size: var(--ph-fs-label); line-height: 1.4; }
+.ph-sheet-head { display: flex; align-items: center; justify-content: space-between; min-height: 52px; }
+.ph-sheet-head h2 { font-size: var(--ph-fs-emph); font-weight: 600; }
+.ph-sheet h3 { display: flex; align-items: center; gap: 8px; padding-top: 6px; color: var(--text-2); font-size: var(--ph-fs-label); font-weight: 500; }
+.ph .ph-sheet h3 .lucide { width: 16px; height: 16px; }
+.ph-set { display: grid; gap: 6px; }
+.ph-set-name { color: var(--text-3); font-size: var(--ph-fs-meta); }
+/* one choice: the chosen segment raised, with a chalk outline (a sheet of five choices filled with chalk was all white) */
+.ph-seg { display: grid; grid-auto-columns: 1fr; grid-auto-flow: column; padding: 3px; border: 1px solid var(--line); border-radius: var(--ph-r-sm); background: var(--ground); }
+.ph-seg button { display: grid; place-items: center; min-width: 0; min-height: var(--ph-target); border-radius: calc(var(--ph-r-sm) - 3px); color: var(--text-2); font-size: var(--ph-fs-label); font-weight: 500; transition: background-color var(--t-fast) var(--ease); }
+.ph-seg button:active { background: var(--hover); }
+.ph-seg button[aria-checked="true"] { background: var(--raised); box-shadow: inset 0 0 0 1.5px var(--accent); color: var(--text); font-weight: 600; }
+.ph-test { justify-self: start; }
+@keyframes ph-up { from { transform: translateY(100%); } }
+@keyframes ph-fade { from { opacity: 0; } }
+
+/* The launch splash ("Chalk draw", as the laptop app's: client/src/styles/shell.css, its rules there). The markup and
+   its script are inline in index.html, so it is on screen before the app's script. Once per cold start (.is-go); with
+   reduced motion it stands still, drawn (.is-still). Transform and opacity only. */
+.ph-splash { position: fixed; inset: 0; z-index: 100; display: grid; place-items: center; background: var(--ground); user-select: none; }
+.ph-splash-art { display: flex; flex-direction: column; align-items: center; visibility: hidden; }
+.ph-splash:is(.is-go, .is-still) .ph-splash-art { visibility: visible; }
+.ph-splash-mark { position: relative; width: 96px; height: 96px; --u: 3px; /* 96 / 32: the mark's viewBox */ }
+.ph-splash-mark span { position: absolute; left: calc(var(--x) * var(--u) - 1px); top: calc(var(--y) * var(--u) - 1px); width: calc(var(--w) * var(--u) + 2px); height: calc(var(--h) * var(--u) + 2px); overflow: hidden; --from: 0 -101%; translate: var(--from); }
+.ph-splash-mark b { position: absolute; inset: 0; --from: 0 101%; translate: var(--from); }
+.ph-splash-mark .ph-sp-bar { --from: -101% 0; }
+.ph-splash-mark .ph-sp-bar b { --from: 101% 0; }
+.ph-splash-mark :is(.ph-sp-bar, .ph-sp-out) { color: var(--accent); }
+.ph-splash-mark .ph-sp-in { color: var(--heat-3); }
+.ph-splash-mark u { position: absolute; inset: 0; border: 2px solid; border-radius: calc(1.5 * var(--u) + 1px); background: var(--ground); }
+.ph-splash-mark i { position: absolute; inset: 1px; border-radius: calc(1.5 * var(--u)); background: currentColor; opacity: 0; }
+.ph-splash-word { margin-top: 2px; font-size: var(--ph-fs-title); font-weight: 600; letter-spacing: -0.02em; }
+.ph-splash-word span { display: inline-block; white-space: pre; opacity: 0; }
+.ph-splash-line { width: 96px; height: 2px; margin-top: 16px; overflow: hidden; border-radius: var(--r-bar); background: var(--line); opacity: 0; }
+.ph-splash-line i { display: block; height: 100%; background: var(--accent); transform: scaleX(0); transform-origin: left; }
+.ph-splash.is-go .ph-splash-mark :is(span, b) { animation: ph-sp-draw 620ms var(--ease) calc(120ms + var(--i) * 120ms) forwards; }
+.ph-splash.is-go .ph-splash-mark i { animation: ph-sp-in 320ms var(--ease) calc(1050ms + var(--i) * 50ms) forwards; }
+.ph-splash.is-go .ph-splash-mark u { animation: ph-sp-out 200ms var(--ease) calc(1350ms + var(--i) * 50ms) forwards; }
+.ph-splash.is-go .ph-splash-word span { animation: ph-sp-rise 300ms var(--ease) calc(1150ms + var(--i) * 40ms) forwards; }
+.ph-splash.is-go .ph-splash-line { animation: ph-sp-in 200ms var(--ease) 250ms forwards; }
+.ph-splash.is-go .ph-splash-line i { animation: ph-sp-fill 1400ms var(--ease) 300ms forwards; }
+.ph-splash.is-still .ph-splash-mark :is(span, b) { translate: 0 0; }
+.ph-splash.is-still :is(.ph-splash-mark i, .ph-splash-word span) { opacity: 1; }
+.ph-splash.is-still .ph-splash-mark u { opacity: 0; }
+.ph-splash.is-leaving { opacity: 0; transition: opacity 450ms var(--ease) 80ms; }
+.ph-splash.is-leaving .ph-splash-art { opacity: 0; transition: opacity 200ms var(--ease); }
+@keyframes ph-sp-draw { to { translate: 0 0; } }
+@keyframes ph-sp-out { to { opacity: 0; } }
+@keyframes ph-sp-rise { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: none; } }
+@keyframes ph-sp-in { to { opacity: 1; } }
+@keyframes ph-sp-fill { to { transform: scaleX(1); } }
+
+/* iPhone: the page runs under the clock and the home bar (viewport-fit=cover) */
+[data-system="ios"] .ph { padding-top: calc(4px + env(safe-area-inset-top)); padding-bottom: calc(32px + env(safe-area-inset-bottom)); }
+[data-system="ios"] .ph-sheet { padding-bottom: calc(24px + env(safe-area-inset-bottom)); }

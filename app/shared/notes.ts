@@ -144,11 +144,15 @@ const NOTE_IMAGE = /^[a-f0-9]{16}\.(png|jpg|gif|webp)$/;
 export const NOTE_IMAGE_MAX = 8 * 1024 * 1024;
 /** The file of an image of the notes, or null for a name that is not one (the name comes from a URL). */
 export const noteImageFile = (name: string) => (NOTE_IMAGE.test(name) ? path.join(P.notes(), 'img', name) : null);
+/** What kind of image these bytes are, read from the bytes themselves. */
+export function imageExt(buf: Buffer): 'png' | 'jpg' | 'gif' | 'webp' | null {
+  const head = buf.subarray(0, 12).toString('latin1');
+  return head.startsWith('\x89PNG\r\n\x1a\n') ? 'png' : head.startsWith('\xff\xd8\xff') ? 'jpg' : /^GIF8[79]a/.test(head) ? 'gif'
+    : head.startsWith('RIFF') && head.slice(8) === 'WEBP' ? 'webp' : null;
+}
 /** Stores an image and gives its name. The kind is read from the bytes, never from what the sender says it is. */
 export function saveNoteImage(buf: Buffer): string {
-  const head = buf.subarray(0, 12).toString('latin1');
-  const ext = head.startsWith('\x89PNG\r\n\x1a\n') ? 'png' : head.startsWith('\xff\xd8\xff') ? 'jpg' : /^GIF8[79]a/.test(head) ? 'gif'
-    : head.startsWith('RIFF') && head.slice(8) === 'WEBP' ? 'webp' : null;
+  const ext = imageExt(buf);
   if (!ext) throw new Error('Only PNG, JPEG, GIF and WebP images can go in a note.');
   if (buf.length > NOTE_IMAGE_MAX) throw new Error('The image is over 8 MB.');
   const name = `${crypto.createHash('sha256').update(buf).digest('hex').slice(0, 16)}.${ext}`;

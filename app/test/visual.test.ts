@@ -6,6 +6,7 @@ import path from 'node:path';
 import { test } from 'node:test';
 import { APP_DIR, P } from '../shared/store';
 import { EXAMPLES, SPECS, bitWidth, bitsOf, cellsOf, checkVisual, checkVisualFile, rowsOf, visualBlocks, visualHelp } from '../shared/visual';
+import { graphLayout, listLayout, treeLayout } from '../shared/visual-layout';
 import { listVisuals, visualsStamp } from '../shared/visuals';
 
 const ok = (src: string) => assert.deepEqual(checkVisual(src), []);
@@ -71,6 +72,13 @@ test('visual: a quiz needs an answer among its options; a comparison one label p
   fails('root = Visual("x", [Quiz("q?", ["a", "a"], 0)])', /two options are the same/);
   fails('root = Visual("x", [Compare(["a", "b"], [1])])', /2 labels for 1 values/);
   ok('root = Visual("x", [Compare(["a", "b"], [1, 20], "steps", "computed: n = 20")])');
+  ok('root = Visual("x", [Compare(["a", "b"], [1, 20], "mastery", "measured: gym stats", 100)])');
+  fails('root = Visual("x", [Compare(["a", "b"], [1, 20], "steps", null, 10)])', /of is 10/);
+  ok('root = Visual("x", [Roadmap([Stage("Binary search", ["p0001-find-in-sorted"], "why now"), Stage("Basics", null, null, true)], "plan")])');
+  fails('root = Visual("x", [Roadmap([Stage("Only one")])])', /1 stage: from 2/);
+  fails('root = Visual("x", [Roadmap([Stage("a", ["p0001 Find in Sorted"]), Stage("b")])])', /not a problem id/);
+  fails('root = Visual("x", [Roadmap([Stage(""), Stage("b")])])', /title is empty/);
+  fails('root = Visual("x", [Roadmap([Stage("a", ["p0001-find-in-sorted"], null, true), Stage("b")])])', /done is for a stage without problems/);
 });
 
 test('visual: $variables and tool calls are not part of a drawing', () => {
@@ -155,4 +163,110 @@ test('visual: ref marks the cells a step reads', () => {
 
 test('visual: null skips an argument in the middle', () => {
   ok('root = Visual("x", [Bits(256, null, null, "x"), Steps([a, b], "int i;")])\na = Step("start", [Arr([1])], null)\nb = Step("end", [Arr([2])], 1)');
+});
+
+test('visual: a tree, a graph and a list draw alone and inside a step', () => {
+  ok('root = Visual("BST", [Tree([4, 2, 7, 1, 3], [[1, 2], [3, 4]], {cur: 2}, {now: [2]}, {ref: [[0, 1]]}, "bst")])');
+  ok('root = Visual("Right only", [Tree([1, 2, 3], [[null, 1], [2]])])');
+  ok('root = Visual("Weighted", [Graph(["A", "B", "C"], [["A", "B", 4], ["B", "C", 1], ["C", "A", 2]], true, {now: ["B"]}, {good: [["A", "B"]]})])');
+  ok('root = Visual("Undirected", [Graph([0, 1], [[0, 1]], false, null, {bad: [[1, 0]]})])'); // either end first when there are no arrows
+  ok('root = Visual("Null end", [List([1, 2, 3], {head: 0, fast: 3})])');
+  ok('root = Visual("Walk", [Steps([Step("start", [Tree([1, 2], [[1]], {cur: 0})]), Step("down", [Graph([1, 2], [[1, 2]]), List([1, 2], {p: 1}, null, 0)])])])');
+});
+
+test('visual: a tree that is no tree, and marks or pointers on nodes it lacks, are named', () => {
+  fails('root = Visual("x", [Tree([1, 2, 3], [[1, 5]])])', /node 0 has child 5, but the nodes run from 0 to 2/);
+  fails('root = Visual("x", [Tree([1, 2, 3], [[1, 2], [2]])])', /node 2 is a child of both 0 and 1/);
+  fails('root = Visual("x", [Tree([1, 2, 3], [[1]])])', /no parent for node 2/);
+  fails('root = Visual("x", [Tree([1, 2, 3], [[], [2], [1]])])', /node 2, 1: a loop of children, not under node 0/);
+  fails('root = Visual("x", [Tree([1, 2], [[1], [0]])])', /node 1 has child 0, but node 0 is the root/);
+  fails('root = Visual("x", [Tree([1, 2], [[1], [], []])])', /children has 3 lists for 2 nodes/);
+  fails('root = Visual("x", [Tree([1, 2], [[1]], {cur: 2})])', /pointer cur is at 2/);
+  fails('root = Visual("x", [Tree([1, 2], [[1]], null, {now: [9]})])', /marks\.now has 9, but the nodes run from 0 to 1/);
+  fails('root = Visual("x", [Tree([1, 2, 3], [[1, 2]], null, null, {now: [[1, 2]]})])', /edgeMarks\.now has \[1,2\], but an edge is a \[parent, child\] pair/);
+  fails(`root = Visual("x", [Tree([${Array.from({ length: 32 }, (_, i) => i).join(', ')}], [])])`, /32 nodes: at most 31/);
+  fails('root = Visual("x", [Tree(["a very long value"], [])])', /over 8 characters/);
+});
+
+test('visual: a graph names its edges, marks and layers by its nodes, and stays small', () => {
+  fails('root = Visual("x", [Graph([0, 1], [[0, 2]])])', /edge \[0,2\] names node 2, which is not in nodes \(the nodes are 0, 1\)/);
+  fails('root = Visual("x", [Graph([0, 1], [[0, 0]])])', /goes from a node to itself/);
+  fails('root = Visual("x", [Graph([0, 1], [[0, 1], [1, 0]])])', /edge 1 - 0 is given twice/);
+  ok('root = Visual("x", [Graph([0, 1], [[0, 1], [1, 0]], true)])'); // with arrows, both ways are two edges
+  fails('root = Visual("x", [Graph([0, 1], [[0]])])', /write \[from, to\] or \[from, to, weight\]/);
+  fails('root = Visual("x", [Graph([0, 1, 1], [])])', /node 1 is listed twice/);
+  fails('root = Visual("x", [Graph(["A", "B"], [["A", "B"]], false, {now: ["C"]})])', /marks\.now has "C", which is not in nodes/);
+  fails('root = Visual("x", [Graph([0, 1, 2], [[0, 1]], true, null, {good: [[1, 0]]})])', /edgeMarks\.good has \[1,0\], but there is no such edge/);
+  fails('root = Visual("x", [Graph([0, 1, 2], [], false, null, null, [[0], [1]])])', /layers leave out node 2/);
+  fails('root = Visual("x", [Graph([0, 1], [], false, null, null, [[0, 1], [1, 7]])])', /node 1 is in two layers/);
+  fails('root = Visual("x", [Graph([0, 1], [], false, null, null, [[0, 1], [7]])])', /layers name 7/);
+  fails('root = Visual("x", [Graph([0, 1, 2], [[0, 2]], false, null, null, [[0, 1, 2]])])', /edge 0 - 2 joins two nodes of one row with others between them/);
+  ok('root = Visual("x", [Graph([0, 1, 2], [[0, 1], [1, 2]], false, null, null, [[0, 1, 2]])])');
+  fails(`root = Visual("x", [Graph([${Array.from({ length: 13 }, (_, i) => i).join(', ')}], [])])`, /13 nodes: at most 12/);
+});
+
+test('visual: a list points back only to a node it has, and a pointer sits on a node or on null', () => {
+  fails('root = Visual("x", [List([1, 2, 3], null, null, 3)])', /cycle is 3, but the nodes run from 0 to 2/);
+  fails('root = Visual("x", [List([1, 2, 3], {fast: 4})])', /pointer fast is at 4, but a pointer sits from 0 \(the head\) to 3 \(the null/);
+  fails('root = Visual("x", [List([1, 2, 3], {fast: 3}, null, 1)])', /a list with a cycle has no null/);
+  fails('root = Visual("x", [List([1, 2], null, {bad: [2]})])', /marks\.bad has 2/);
+  fails('root = Visual("x", [List([])])', /values is empty/);
+});
+
+test('visual layout: the same input draws the same picture, and no two nodes overlap', () => {
+  const apart = (l: ReturnType<typeof treeLayout>) => l.nodes.every((a, i) => l.nodes.every((b, j) => i >= j || Math.abs(a.x - b.x) >= (a.w + b.w) / 2 || Math.abs(a.y - b.y) >= 30));
+  const inside = (l: ReturnType<typeof treeLayout>) => l.nodes.every((n) => n.x - n.w / 2 >= 0 && n.x + n.w / 2 <= l.w && n.y - 15 >= 0 && n.y + 15 <= l.h);
+  const full = { values: Array.from({ length: 31 }, (_, i) => i), children: Array.from({ length: 15 }, (_, i) => [2 * i + 1, 2 * i + 2]) };
+  const tree = treeLayout(full);
+  assert.deepEqual(treeLayout(full), tree);
+  assert.ok(apart(tree) && inside(tree));
+  assert.equal(tree.edges.length, 30);
+  // a lone child keeps its side: a right child stands right of its parent, a left child left
+  const side = treeLayout({ values: [1, 2, 3], children: [[null, 1], [2, null]] });
+  assert.ok(side.nodes[1].x > side.nodes[0].x && side.nodes[2].x < side.nodes[1].x, JSON.stringify(side.nodes));
+  const g = { nodes: Array.from({ length: 12 }, (_, i) => i), edges: [[0, 6, 5], [6, 0, 2]], directed: true };
+  const circle = graphLayout(g);
+  assert.deepEqual(graphLayout(g), circle);
+  assert.ok(apart(circle) && inside(circle));
+  assert.notEqual(circle.edges[0].d, circle.edges[1].d); // both ways: two lines side by side, not one over the other
+  assert.ok(circle.edges.every((e) => e.head) && circle.edges[0].text === '5');
+  // a weight reads as its own edge's: it never stands on another edge (B → C's 3 stood on B → D)
+  const d = { nodes: ['A', 'B', 'C', 'D', 'E', 'F'], edges: [['A', 'B', 4], ['A', 'C', 2], ['C', 'B', 1], ['B', 'C', 3], ['B', 'D', 5], ['C', 'E', 10], ['D', 'E', 3], ['E', 'F', 2], ['D', 'F', 6]], directed: true };
+  const dij = graphLayout(d);
+  const node = (v: unknown) => dij.nodes.find((n) => n.v === String(v))!;
+  for (const e of dij.edges) for (const o of dij.edges) {
+    if (o === e || (o.ends[0] === e.ends[1] && o.ends[1] === e.ends[0])) continue;
+    const [a, b] = o.ends.map(node), t = Math.max(0, Math.min(1, ((e.mid.x - a.x) * (b.x - a.x) + (e.mid.y - a.y) * (b.y - a.y)) / ((b.x - a.x) ** 2 + (b.y - a.y) ** 2)));
+    const off = Math.hypot(e.mid.x - a.x - t * (b.x - a.x), e.mid.y - a.y - t * (b.y - a.y));
+    assert.ok(off > 11, `the weight of ${e.ends.join(' → ')} is ${off.toFixed(1)} px from ${o.ends.join(' → ')}`);
+  }
+  const rows = graphLayout({ nodes: [0, 1, 2, 3], edges: [], layers: [[0], [1, 2], [3]] });
+  assert.ok(apart(rows) && inside(rows) && rows.nodes[1].y === rows.nodes[2].y && rows.nodes[0].x === rows.nodes[3].x);
+  const list = listLayout({ values: [1, 2, 3], pointers: { slow: 0, fast: 3 } });
+  assert.deepEqual(list.nodes.map((n) => n.v + ':' + n.ptrs.join(',')), ['1:slow', '2:', '3:', 'null:fast']);
+  assert.ok(apart(list) && inside(list) && list.edges.length === 3);
+  const loop = listLayout({ values: [1, 2, 3], cycle: 1 });
+  assert.equal(loop.nodes.length, 3); // no null end
+  assert.ok(inside(loop) && loop.edges.length === 3 && loop.edges[2].ends[1] === 1);
+});
+
+const scene = (items: string, rest = '') => `root = Visual("t", [a])\na = Scene(10, 5, [${items}]${rest})`;
+test('visual: a scene names an item that is off the stage, has no id, shares one, or has no room for its text', () => {
+  ok(scene('{id: "d", x: 0, y: 0, w: 10, h: 5, text: "disk", look: "round", mark: "now", over: true}', ', [{x: 0, y: 4, w: 10, h: 1, look: "solid"}], "pegs"'));
+  fails(scene('{id: "d", x: 8, y: 0, w: 4, h: 1}'), /"d" stands from \(8, 0\) to \(12, 1\), outside the 10 x 5 stage/);
+  fails(scene('{x: 0, y: 0, w: 1, h: 1}'), /no id/);
+  fails(scene('{id: "d", x: 0, y: 0, w: 1, h: 1}, {id: "d", x: 2, y: 0, w: 1, h: 1}'), /two items have the id "d"/);
+  fails(scene('{id: "d", x: 0, y: 0, w: 1, h: 1, text: "seven"}'), /room for 4 characters/);
+  fails(scene('{id: "d", x: 0, y: 0, w: 1, h: 1, look: "star"}'), /star/);
+  fails(scene(''), /items is empty/);
+  const two = (w: number) => (`root = Visual("t", [s])\ns = Steps([a, b])\na = Step("one", [Scene(10, 5, [{id: "d", x: 0, y: 0, w: 1, h: 1}])])\nb = Step("two", [Scene(${w}, 5, [{id: "d", x: 1, y: 0, w: 1, h: 1}])])`);
+  ok(two(10));
+  fails(two(12), /10 x 5 in one step and 12 x 5 in another/);
+});
+
+test('visual: a call stack has a call in it and stays shallow', () => {
+  const calls = (c: string) => (`root = Visual("t", [a])\na = Calls([${c}])`);
+  ok(calls('"solve(2, A, B)", "solve(1, A, C)"'));
+  fails(calls(''), /calls is empty/);
+  fails(calls(Array(9).fill('"f()"').join(', ')), /9 calls deep/);
 });

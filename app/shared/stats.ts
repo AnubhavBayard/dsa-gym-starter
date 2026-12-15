@@ -25,6 +25,7 @@ export interface ProblemRow {
   firstActivity: string | null;
   lastActivity: string | null;
   source: Meta['source'] | null;
+  origin: Meta['origin'] | null;
 }
 
 export interface TopicRow {
@@ -106,7 +107,8 @@ export function computeStats(input: StatsInput): Stats {
     .map((m) => {
       const subs = submissions.filter((s) => s.problem === m.id).sort((a, b) => a.n - b.n);
       const evs = events.filter((e) => 'problem' in e && e.problem === m.id);
-      const firstAc = subs.find((s) => s.verdict === 'AC') ?? null;
+      // a problem from another site has that page's samples only (shared/companion.ts): a pass on them is not a solve
+      const firstAc = m.origin ? null : subs.find((s) => s.verdict === 'AC') ?? null;
       const before = (ts: string) => !firstAc || ts <= firstAc.ts;
       const viewed = evs.find((e) => e.type === 'solution-viewed' && before(e.ts)) ?? null;
       const gaveUp = !!viewed && (!firstAc || viewed.ts < firstAc.ts);
@@ -129,7 +131,7 @@ export function computeStats(input: StatsInput): Stats {
       return {
         id: m.id,
         title: m.title,
-        topic: m.topics[0],
+        topic: m.topics[0] ?? '', // none on a problem from another site
         topics: m.topics,
         level: m.level,
         status,
@@ -144,6 +146,7 @@ export function computeStats(input: StatsInput): Stats {
         firstActivity: times[0] ?? null,
         lastActivity: times[times.length - 1] ?? null,
         source: m.source ?? null,
+        origin: m.origin ?? null,
       };
     });
 
@@ -182,7 +185,8 @@ export function computeStats(input: StatsInput): Stats {
   const days: Record<string, number> = {};
   for (const s of submissions) days[localDay(s.ts)] = (days[localDay(s.ts)] ?? 0) + 1;
   const accepted: Record<string, number> = {};
-  for (const s of submissions) if (s.verdict === 'AC') accepted[localDay(s.ts)] = (accepted[localDay(s.ts)] ?? 0) + 1;
+  const samplesOnly = new Set(input.problems.filter((m) => m.origin).map((m) => m.id));
+  for (const s of submissions) if (s.verdict === 'AC' && !samplesOnly.has(s.problem)) accepted[localDay(s.ts)] = (accepted[localDay(s.ts)] ?? 0) + 1;
   const outside = PLATFORMS.flatMap(({ id, name, note }) => {
     const p = input.outside?.[id];
     if (!p) return [];
@@ -312,7 +316,7 @@ export function formatStats(s: Stats, topic?: string): string {
   out.push('', 'PROBLEMS');
   for (const p of probs) {
     out.push(
-      `  ${p.id} [${p.topic} L${p.level}] ${p.status}` +
+      `  ${p.id} [${p.origin ? `from ${p.origin.site}, samples only, not scored` : `${p.topic} L${p.level}`}] ${p.status}` +
         (p.score !== null ? `, score ${p.score}` : '') +
         `, wrong ${p.wrong}, hints ${p.hints}, reveals ${p.reveals}` +
         (p.lastActivity ? `, last ${localDay(p.lastActivity)}` : ''),

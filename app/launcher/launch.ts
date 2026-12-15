@@ -8,6 +8,9 @@ import { APP_DIR, GYM_DIR, P, loadConfig } from '../shared/store';
 import { initGym } from './init';
 
 const BROWSERS = ['google-chrome', 'brave-browser', 'microsoft-edge', 'chromium'];
+const MAC = process.platform === 'darwin';
+/** macOS: the same browsers are apps there, not commands on PATH. */
+const MAC_BROWSERS = ['Google Chrome', 'Brave Browser', 'Microsoft Edge', 'Chromium'];
 
 function readToken(): string {
   try {
@@ -44,7 +47,9 @@ async function replaceStaleServer(port: number): Promise<void> {
     return;
   }
   // it answered /api/boot with our token, so the process listening on this port is our own server
-  const pid = /pid=(\d+)/.exec(spawnSync('ss', ['-ltnpH', `sport = :${port}`], { encoding: 'utf8' }).stdout || '')?.[1];
+  const pid = MAC
+    ? (spawnSync('lsof', ['-nP', `-iTCP:${port}`, '-sTCP:LISTEN', '-t'], { encoding: 'utf8' }).stdout || '').split('\n')[0]
+    : /pid=(\d+)/.exec(spawnSync('ss', ['-ltnpH', `sport = :${port}`], { encoding: 'utf8' }).stdout || '')?.[1];
   if (!pid) return;
   try {
     process.kill(Number(pid));
@@ -84,7 +89,10 @@ async function main() {
   }
   const url = `http://127.0.0.1:${port}/?token=${readToken()}`;
   const override = process.env.GYM_BROWSER; // tests
-  const browser = override || BROWSERS.map(which).find(Boolean);
+  const macApp = MAC && !override
+    ? MAC_BROWSERS.flatMap((n) => ['/Applications', path.join(os.homedir(), 'Applications')].map((d) => path.join(d, `${n}.app`))).find((a) => fs.existsSync(a))
+    : undefined;
+  const browser = override || macApp || BROWSERS.map(which).find(Boolean);
   // Its own profile and window class make DSA Gym an app of its own in the dock: no tabs, no extensions,
   // no prompts from his everyday browser. The size applies to the first launch; Chrome remembers it after.
   const profile = path.join(process.env.XDG_DATA_HOME || path.join(os.homedir(), '.local', 'share'), 'dsa-gym', 'browser');
@@ -92,7 +100,9 @@ async function main() {
   const args = browser
     ? [`--app=${url}`, `--user-data-dir=${profile}`, '--class=dsa-gym', '--no-first-run', '--no-default-browser-check', ...(first ? ['--window-size=1440,900'] : [])]
     : [url];
-  spawn(browser || 'xdg-open', args, { detached: true, stdio: 'ignore' }).unref();
+  // macOS: `open -n` starts the browser app with these arguments even while it already runs (plain `open` would drop them)
+  if (macApp) spawn('open', ['-n', '-a', macApp, '--args', ...args], { detached: true, stdio: 'ignore' }).unref();
+  else spawn(browser || (MAC ? 'open' : 'xdg-open'), args, { detached: true, stdio: 'ignore' }).unref();
 }
 
 main();

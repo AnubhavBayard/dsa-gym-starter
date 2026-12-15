@@ -5,6 +5,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { test } from 'node:test';
 import { initGym } from '../launcher/init';
+import { compile } from '../shared/judge';
 import { APP_DIR, DEFAULT_CONFIG, GYM_DIR, P, localDay, writeJson } from '../shared/store';
 
 const PORT = 5100 + Math.floor(Math.random() * 300);
@@ -18,6 +19,9 @@ const git = (...a: string[]) => execFileSync('git', a, { cwd: GYM_DIR, encoding:
 
 test('launcher: starts the server once, opens an app window, commits gym/, exits when idle', async () => {
   initGym();
+  // shortcut: the server's first seed build precompiles bits/stdc++.h on its event loop (2.6 s on a laptop, more on a
+  // busy CI machine), longer than this server's 5 idle seconds; warm it here. Upgrade: precompile off the event loop.
+  compile('int main() {}\n');
   writeJson(P.config(), { ...DEFAULT_CONFIG, port: PORT });
   fs.writeFileSync(browser, `#!/bin/sh\necho "$@" >> "${opened}"\n`, { mode: 0o755 });
   fs.writeFileSync(buildFile, 'build-one');

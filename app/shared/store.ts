@@ -35,7 +35,10 @@ export interface Meta {
   createdAt: string;
   status: 'draft' | 'ready' | 'archived';
   source?: Source; // a problem imported from LeetCode (shared/leetcode.ts)
+  origin?: Origin; // a problem sent by Competitive Companion (shared/companion.ts): the page's samples only, never scored
 }
+/** Where a problem sent by the browser extension lives: the site's name, its page, and the contest or set it is in. */
+export interface Origin { site: string; url: string; group: string }
 /** LeetCode's metaData for a problem: the function his class Solution must have. */
 export interface LcFn { name: string; params: { name: string; type: string }[]; return: { type: string }; output?: { paramindex: number }; systemdesign?: boolean; classname?: string }
 export interface Source {
@@ -100,9 +103,10 @@ export interface CoachState {
   seenSubmission: number;
   seenRunTs: string | null;
   seenProblem: string | null;
+  transcript?: string; // where the agent keeps this conversation, as its hooks say (the chat view reads it: server/chat.ts)
 }
 
-export type AgentId = 'claude' | 'codex' | 'gemini' | 'other';
+export type AgentId = 'antigravity' | 'claude' | 'codex' | 'gemini' | 'other';
 
 export interface Config {
   port: number;
@@ -117,6 +121,7 @@ export interface Config {
     staleDays: number;
   };
   coachReviews: boolean;
+  companion: boolean; // take the problems the Competitive Companion browser extension sends (server/companion.ts)
   greetOnLaunch: boolean;
   rememberChats: boolean;
   useApiKeyFromEnv: boolean;
@@ -146,6 +151,7 @@ export const DEFAULT_CONFIG: Config = {
     staleDays: 21,
   },
   coachReviews: true,
+  companion: true,
   greetOnLaunch: true,
   rememberChats: true, // the coach starts by continuing today's conversation, if there is one (server/coach.ts)
   useApiKeyFromEnv: false,
@@ -162,10 +168,14 @@ export const DEFAULT_CONFIG: Config = {
   platforms: {},
   setupDone: false,
   profile: { name: '' },
-  agent: 'claude',
+  agent: 'claude', // what a config.json from before this setting means; a new gym starts on NEW_GYM_AGENT
   agentCommand: '',
   openrouterModel: '',
 };
+
+/** Free with a personal Google account; Gemini CLI stopped serving those on 2026-06-18 (the owner, 2026-12-15:
+ *  "whichever is better make that default for new users"). */
+export const NEW_GYM_AGENT: AgentId = 'antigravity';
 
 // ---- file helpers ----------------------------------------------------------
 

@@ -31,6 +31,7 @@ public class ContestAlarmsPlugin extends Plugin {
     @Override
     public void load() {
         AlarmReceiver.channel(getContext()); // made now, so Android's settings list it before the first alarm
+        AlarmReceiver.notesChannel(getContext());
         try {
             RefreshJob.ensure(getContext());
         } catch (RuntimeException e) {
@@ -52,12 +53,21 @@ public class ContestAlarmsPlugin extends Plugin {
         }).start();
     }
 
-    /** on (boolean), off (platforms), muted (contest keys): any of them */
+    /** on, ratedOnly (booleans), off (platforms), muted (contest keys), lead, snooze, ringFor, morning, heads (one of
+     *  Contests' allowed numbers), style ("alarm" or "notify"): any of them. A value that is not allowed is ignored. */
     @PluginMethod
     public void set(PluginCall call) {
         JSObject d = call.getData();
         SharedPreferences.Editor e = Contests.prefs(getContext()).edit();
         if (d.opt("on") instanceof Boolean) e.putBoolean("on", d.optBoolean("on"));
+        if (d.opt("ratedOnly") instanceof Boolean) e.putBoolean("ratedOnly", d.optBoolean("ratedOnly"));
+        pick(d, e, "lead", Contests.LEADS);
+        pick(d, e, "snooze", Contests.SNOOZES);
+        pick(d, e, "ringFor", Contests.RINGS);
+        pick(d, e, "morning", Contests.MORNINGS);
+        pick(d, e, "heads", Contests.HEADS);
+        Object style = d.opt("style");
+        if ("alarm".equals(style) || "notify".equals(style)) e.putString("style", (String) style);
         JSONArray off = d.optJSONArray("off");
         if (off != null) e.putString("off", off.toString());
         JSONArray muted = d.optJSONArray("muted");
@@ -76,6 +86,13 @@ public class ContestAlarmsPlugin extends Plugin {
         e.commit();
         Contests.schedule(getContext());
         call.resolve(state());
+    }
+
+    /** stores d[name] only when it is a whole number in allowed */
+    private static void pick(JSObject d, SharedPreferences.Editor e, String name, int[] allowed) {
+        Object v = d.opt(name);
+        if (!(v instanceof Number) || ((Number) v).doubleValue() != ((Number) v).intValue()) return;
+        for (int a : allowed) if (a == ((Number) v).intValue()) e.putInt(name, a);
     }
 
     @PluginMethod
@@ -126,13 +143,20 @@ public class ContestAlarmsPlugin extends Plugin {
         o.put("on", sp.getBoolean("on", true));
         o.put("off", new JSONArray(Contests.strings(sp, "off")));
         o.put("muted", new JSONArray(Contests.strings(sp, "muted")));
-        o.put("lead", Contests.LEAD / Contests.MIN);
+        o.put("ratedOnly", sp.getBoolean("ratedOnly", false));
+        long lead = Contests.lead(c);
+        o.put("lead", lead / Contests.MIN);
+        o.put("snooze", Contests.snoozeFor(c) / Contests.MIN);
+        o.put("ringFor", Contests.ringFor(c) / Contests.MIN);
+        o.put("style", Contests.style(c));
+        o.put("morning", Contests.choice(c, "morning", Contests.MORNINGS, Contests.MORNING_DEFAULT));
+        o.put("heads", Contests.choice(c, "heads", Contests.HEADS, Contests.HEADS_DEFAULT));
         List<JSONObject> w = Contests.wanted(c);
         if (w.isEmpty()) o.put("next", JSONObject.NULL);
         else {
             JSObject n = new JSObject();
             n.put("name", w.get(0).optString("name"));
-            n.put("at", w.get(0).optLong("start") - Contests.LEAD);
+            n.put("at", w.get(0).optLong("start") - lead);
             o.put("next", n);
         }
         NotificationManager nm = c.getSystemService(NotificationManager.class);

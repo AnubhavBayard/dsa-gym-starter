@@ -18,11 +18,14 @@ import { loadContests, syncContests } from '../shared/contests';
 import { syncOutside } from '../shared/outside';
 import { startUpdateChecks, updateBusy, updateRoutes } from '../shared/updates';
 import { NoteConflict, checkDoc, parseNotes, deleteNotes, listNoteTopics, readNotes, writeNotes, addQuestion, readAllNotes, NOTE_IMAGE_MAX, noteImageFile, saveNoteImage } from '../shared/notes';
-import { ADVICE_LOCK_MS, adviceStamp, listAdvice } from '../shared/advice';
-import { listVisuals, visualsStamp } from '../shared/visuals';
+import { ADVICE_LOCK_MS, adviceStamp, adviceView, hideAdvice, listAdvice, restoreAdvice, setAdvicePinned } from '../shared/advice';
+import { CardError } from '../shared/cardstate';
+import { deleteVisual, listVisuals, setVisualPinned, undoVisual, visualsStamp } from '../shared/visuals';
 import { loadStats } from '../shared/stats';
 import { checkSetup, firstSessionText, reopenUnansweredSetup, saveSetup, setupInfo } from '../shared/setup';
+import { CHAT_IMAGE_MAX, chatBusy, chatDropFile, chatImage, chatPayload, chatStamp, chatText, pruneChatImages, saveChatImage, takesImages } from './chat';
 import { coachEnv } from './coach';
+import { companionStatus, startCompanion } from './companion';
 import { MAX_TABS, parseHandover, type TabsApi } from './tabs';
 import {
   APP_DIR, GYM_DIR, P, localDay, listProblems, listTests, loadConfig, loadEvents, loadMeta, loadState,
@@ -191,12 +194,15 @@ function boot() {
 // ---- coach (Phase 3 plugs in here) -----------------------------------------
 
 export interface CoachApi {
-  status(): { available: boolean; busy: boolean; running?: boolean; ready?: boolean; pending?: string[]; reason?: string };
+  status(): { available: boolean; busy: boolean; running?: boolean; ready?: boolean; asks?: boolean; pending?: string[]; reason?: string };
   attach(ws: WebSocket): void;
   onClientMessage(ws: WebSocket, msg: any): void;
-  request(kind: string, text: string): void;
+  request(kind: string, text: string, files?: string[]): void;
+  interrupt(): void;
   restart(resume: boolean): void;
   onCoachStateFile(): void;
+  /** An agent without hooks: its conversation file says whether a turn is running (server/chat.ts). */
+  agentBusy(busy: boolean): void;
   stop(): void;
 }
 let coach: CoachApi = {
@@ -204,8 +210,10 @@ let coach: CoachApi = {
   attach() {},
   onClientMessage() {},
   request() {},
+  interrupt() {},
   restart() {},
   onCoachStateFile() {},
+  agentBusy() {},
   stop() {},
 };
 // Claude tabs beside the coach (server/tabs.ts). Taken out of the environment at once, as the token is.
@@ -224,8 +232,17 @@ let tabs: TabsApi = {
 // ---- API -------------------------------------------------------------------
 
 type Handler = (m: RegExpExecArray, body: any) => unknown | Promise<unknown>;
+const CHAT_IMAGES = 4; // images with one chat message
+let chatSeq = 0;
 let inFlight = 0; // API requests being answered (a Run or Submit can take seconds)
 let lastActivity = Date.now(); // his last keystroke in the coach pane or change in the app
+const card = <T>(run: () => T) => { // a card route's refusal becomes its HTTP status
+  try {
+    return run() ?? {};
+  } catch (e) {
+    throw e instanceof CardError ? new HttpError(e.status, e.message) : e;
+  }
+};
 const routes: [string, RegExp, Handler][] = [
   ['GET', /^\/api\/boot$/, () => boot()],
   ['GET', /^\/api\/problem\/([^/]+)$/, (m) => problemPayload(m[1])],
@@ -289,8 +306,15 @@ const routes: [string, RegExp, Handler][] = [
     const markdown = fs.existsSync(P.learnings()) ? fs.readFileSync(P.learnings(), 'utf8') : '';
     return { markdown, doc: parseNotes(markdown), parsed: parseLearnings(markdown) };
   }],
-  ['GET', /^\/api\/advice$/, () => ({ cards: listAdvice(), lockMs: ADVICE_LOCK_MS })],
+  ['GET', /^\/api\/advice$/, () => ({ ...adviceView(), lockMs: ADVICE_LOCK_MS })],
   ['GET', /^\/api\/visuals$/, () => ({ cards: listVisuals() })],
+  // pin, remove and hide cards (shared/cardstate.ts): the key is validated by the function before it is used in a path
+  ['POST', /^\/api\/visuals\/([^/]+)\/pin$/, (m, body) => card(() => setVisualPinned(m[1], body.pinned === true))],
+  ['POST', /^\/api\/visuals\/([^/]+)\/delete$/, (m) => card(() => ({ mtime: deleteVisual(m[1]) }))],
+  ['POST', /^\/api\/visuals\/([^/]+)\/undo$/, (m, body) => card(() => undoVisual(m[1], body.mtime))],
+  ['POST', /^\/api\/advice\/([^/]+)\/pin$/, (m, body) => card(() => setAdvicePinned(m[1], body.pinned === true))],
+  ['POST', /^\/api\/advice\/([^/]+)\/hide$/, (m) => card(() => hideAdvice(m[1]))],
+  ['POST', /^\/api\/advice\/([^/]+)\/restore$/, (m) => card(() => restoreAdvice(m[1]))],
   ['GET', /^\/api\/notes$/, () => ({ topics: listNoteTopics(), notes: readAllNotes() })],
   ['POST', /^\/api\/notes\/([^/]+)\/question$/, (m, body) => {
     const meta = readyMeta(String(body.problem)); // 404 for a problem that does not exist
@@ -317,9 +341,10 @@ const routes: [string, RegExp, Handler][] = [
     return { ok: true };
   }],
   ['POST', /^\/api\/settings$/, (_m, body) => {
-    if (typeof body.coachReviews !== 'boolean') throw new HttpError(400, 'coachReviews must be true or false');
-    writeJson(P.config(), { ...readJson<object>(P.config(), {}), coachReviews: body.coachReviews });
-    return { coachReviews: body.coachReviews };
+    const key = (['coachReviews', 'companion'] as const).find((k) => typeof body[k] === 'boolean'); // one switch a call
+    if (!key) throw new HttpError(400, 'coachReviews or companion must be true or false');
+    writeJson(P.config(), { ...readJson<object>(P.config(), {}), [key]: body[key] });
+    return { [key]: body[key] };
   }],
   // The first-run screen and the Settings dialog: name, platform handles, agent. Saving the first time starts the agent.
   ['GET', /^\/api\/setup$/, () => setupInfo(coachEnv().PATH)],
@@ -358,7 +383,7 @@ const routes: [string, RegExp, Handler][] = [
     }
     if (url.protocol !== 'http:' && url.protocol !== 'https:') throw new HttpError(400, 'only http and https links can be opened');
     // a server under test opens nothing: a check that clicked a link once put a page in his real browser
-    if (!NO_SYNC) spawn('xdg-open', [url.href], { detached: true, stdio: 'ignore' }).on('error', () => {}).unref();
+    if (!NO_SYNC) spawn(process.platform === 'darwin' ? 'open' : 'xdg-open', [url.href], { detached: true, stdio: 'ignore' }).on('error', () => {}).unref();
     return { ok: true };
   }],
   ['POST', /^\/api\/tabs$/, (_m, body) => {
@@ -370,9 +395,28 @@ const routes: [string, RegExp, Handler][] = [
     tabs.close(m[1]);
     return { ok: true };
   }],
-  ['POST', /^\/api\/coach\/(hint|review|new|teach|focus|ask|restart|resume|external)$/, (m, body) => {
+  ['GET', /^\/api\/chat(\/all)?$/, (m) => chatPayload(!!m[1])],
+  ['GET', /^\/api\/companion$/, () => companionStatus()],
+  ['POST', /^\/api\/coach\/(hint|review|new|teach|focus|visual|ask|say|stop|restart|resume|external)$/, (m, body) => {
     const kind = m[1];
-    if (kind === 'ask') {
+    if (kind === 'say') {
+      // a message from the chat view: typed into the same prompt as the terminal's, each one queued behind the last
+      const files: string[] = [];
+      for (const name of Array.isArray(body.images) ? body.images.slice(0, CHAT_IMAGES) : []) {
+        const file = chatDropFile(name);
+        if (!file) throw new HttpError(400, 'An attached image is gone: attach it again.');
+        files.push(file);
+      }
+      if (files.length && !takesImages()) throw new HttpError(400, 'This coach takes no images from the chat: describe the picture, or paste its text.');
+      let text;
+      try {
+        text = chatText(body.text, files.length > 0);
+      } catch (e: any) {
+        throw new HttpError(400, e.message);
+      }
+      coach.request(`chat-${++chatSeq}`, text, files);
+    } else if (kind === 'stop') coach.interrupt();
+    else if (kind === 'ask') {
       // a question from a drawing's button (Ask, or a Quiz he got wrong), typed into the coach's terminal as his own line
       const text = String(body.text ?? '').replace(/[\x00-\x1f\x7f]+/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 600);
       if (!text) throw new HttpError(400, 'text is required');
@@ -383,11 +427,11 @@ const routes: [string, RegExp, Handler][] = [
     } else if (kind === 'restart' || kind === 'resume') coach.restart(kind === 'resume');
     else if (kind === 'hint') coach.request('hint', '/gym-hint');
     else if (kind === 'review') coach.request('review', Number.isInteger(body.n) ? `/gym-review ${body.n}` : '/gym-review');
-    else if (kind === 'teach' || kind === 'focus') {
+    else if (kind === 'teach' || kind === 'focus' || kind === 'visual') {
       // typed into a terminal: one line, no control characters
       const text = String(body.text ?? '').replace(/[\x00-\x1f\x7f]+/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 200);
       if (!text) throw new HttpError(400, 'text is required');
-      if (kind === 'teach') coach.request('teach', `/gym-teach ${text}`);
+      if (kind !== 'focus') coach.request(kind, `/gym-${kind} ${text}`);
       else coach.request('new', `Give me one practice problem for this item of my next focus: ${text}`);
     }
     else {
@@ -431,6 +475,18 @@ async function handleApi(req: http.IncomingMessage, res: http.ServerResponse, pa
       if (!file || !fs.existsSync(file)) return send(404, { error: 'no such image' });
       res.writeHead(200, { 'content-type': IMAGE_MIME[path.extname(file)], 'cache-control': 'max-age=31536000, immutable', 'x-content-type-options': 'nosniff' });
       return void fs.createReadStream(file).pipe(res);
+    }
+    // images of the chat: one he attaches (POST, bytes in, kept until the agent has read it) and the ones in the conversation (GET)
+    const cimg = /^\/api\/chat\/image(?:\/([\w-]{1,80})\/(\d))?$/.exec(pathname);
+    if (cimg && req.method === 'POST' && !cimg[1]) {
+      lastActivity = Date.now();
+      return send(200, { name: saveChatImage(await readBytes(req, CHAT_IMAGE_MAX)) });
+    }
+    if (cimg && req.method === 'GET' && cimg[1]) {
+      const found = chatImage(cimg[1], Number(cimg[2]));
+      if (!found) return send(404, { error: 'no such image' });
+      res.writeHead(200, { 'content-type': found.type, 'cache-control': 'private, max-age=3600', 'x-content-type-options': 'nosniff' });
+      return void res.end(found.data);
     }
     for (const [method, re, handler] of routes) {
       const m = re.exec(pathname);
@@ -570,6 +626,7 @@ function watchGym() {
       advice: adviceStamp(),
       visuals: visualsStamp(),
       coach: stamp(P.data('coach.json')),
+      chat: chatStamp(),
       data: ['events.jsonl', 'submissions.jsonl', 'mistakes.jsonl', 'taxonomy.json', 'outside.json', 'contests.json'].map((f) => stamp(P.data(f))).join('|'),
       problems: ids.map((id) => `${id}=${stamp(path.join(P.problems(), id, 'meta.json'))}`).join('|'),
     };
@@ -582,12 +639,16 @@ function watchGym() {
     last = now;
     if (!what.length) return;
     if (what.includes('coach')) coach.onCoachStateFile();
+    if (what.includes('chat')) {
+      const busy = chatBusy();
+      if (busy !== undefined) coach.agentBusy(busy);
+    }
     if (what.includes('advice')) { // starts a new card's lock clock now, not when the page next asks
       try { listAdvice(); } catch { /* a bad data line: GET /api/advice reports it; this timer must never throw */ }
     }
     if (what.includes('problems')) {
       const list = listProblems().filter((m) => m.status === 'ready');
-      for (const m of list) if (!ready.has(m.id)) broadcast({ t: 'new-problem', id: m.id, title: m.title, topic: m.topics[0], level: m.level });
+      for (const m of list) if (!ready.has(m.id)) broadcast({ t: 'new-problem', id: m.id, title: m.title, topic: m.topics[0], level: m.level, from: m.origin?.site });
       ready = new Set(list.map((m) => m.id));
     }
     const changed = what.filter((w) => w !== 'coach');
@@ -677,6 +738,17 @@ async function main() {
       }
     }
     watchGym();
+    pruneChatImages();
+    // a problem page sent by the Competitive Companion extension; a page sent again says so too (a new one is announced by watchGym)
+    startCompanion((id, refreshed) => {
+      if (!refreshed) return;
+      try {
+        const m = loadMeta(id);
+        broadcast({ t: 'new-problem', id, title: m.title, from: m.origin?.site, again: true });
+      } catch {
+        /* removed meanwhile */
+      }
+    });
     watchForUpdate();
     startUpdateChecks(); // a newer GitHub release: at start and every 6 hours
     scheduleIdleExit();

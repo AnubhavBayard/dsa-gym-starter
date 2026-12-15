@@ -81,13 +81,14 @@ export function setupInfo(pathVar: string) {
     agentCommand: c.agentCommand,
     openrouter: keyHint(), // never the key itself
     openrouterModel: c.openrouterModel,
-    phoneUrl: repoSlug() ? `https://github.com/${repoSlug()}/releases/latest` : null, // the phone app's .apk
+    phoneUrl: repoSlug() ? `https://github.com/${repoSlug()}/releases/latest` : null, // the phone app's .apk and .ipa
     platforms: PLATFORMS.map(({ id, name }) => ({ id, name, handle: typeof c.platforms[id] === 'string' ? c.platforms[id] : '' })),
     agents: AGENTS.map((a) => ({
       id: a.id,
       name: a.name,
       installed: a.command ? !!(a.id === 'claude' && c.paths.claude ? onPath(c.paths.claude, pathVar) : onPath(a.command, pathVar)) : null,
-      install: a.pkg ? `npm install -g ${a.pkg}` : null,
+      install: a.install || null,
+      note: a.note ?? null,
     })),
   };
 }

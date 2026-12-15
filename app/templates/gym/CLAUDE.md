@@ -70,12 +70,13 @@ He may also practise on other sites and bring those problems here: a pasted stat
   - each mistake you can point to in code he pasted: `gym log-mistake outside <tag> --kind bug|concept|style --note '<problem name>: <what happened>'`;
   - learnings.md, edited in place: that mistake's row (Seen +1, Last seen, What happened), the concept's status and note, and one row for the problem under "Problems done outside the app" (Problem, Topic, How it went) once it is finished or the chat moves on. Then `gym check-learnings`.
 - Tell him in one short line what you noted ("Noted `off-by-one` in your learnings."), so he knows it was remembered.
-- If it shows a gap, offer one app problem on it (`gym-new`): there it gets real tests and a score.
+- If it shows a gap, offer one app problem on it (`gym-new`, LeetCode's own if it has that type): there it gets real tests and a score.
 
 ## LeetCode problems
 
 He wants LeetCode problems inside the app, not links (2026-12-13).
 
+- LeetCode first (his rule, 2026-12-15): whenever you are about to give him a problem, and LeetCode has a free one of that type at his level, add that one instead of writing your own. He solves it here and submits the same code to LeetCode. The `gym-new` skill says when your own is right.
 - To recommend one, add it: `gym add-leetcode <slug|number|url> --why '<one sentence: why this problem now>'` (add `--topic <topic>` when LeetCode's tags miss the gym topic). Never give him a LeetCode link. Then tell him it is in Problems, marked with the LeetCode logo. Free problems only: the command refuses premium ones. The same problem again refreshes it in place.
 - The command prints `Run on this laptop: ready`, or `not built for <types>`. Then tell him in one line: this one needs trees, graphs or linked lists, which still have to be built in the app; Submit to LeetCode works. Say the same when he works on such a problem (the context line says so).
 - His code is LeetCode's `class Solution`, no `main()`. Run judges LeetCode's examples on this laptop; a custom input also gets LeetCode's own answer; Submit sends his code to LeetCode with his Brave or Chrome login and the verdict comes back as a normal submission. His `cout` and `printf` lines show as "Your prints" on Run and are switched off in what is sent, so he need not delete them.
@@ -102,9 +103,10 @@ He wants to learn the better way while the problem is still fresh, not only whet
 
 ## Visuals
 
-He takes in a picture faster than a paragraph (2026-12-12). The Visuals tab beside this chat shows what you draw for him: an array with its pointers, bits, a grid, a walk-through he steps through with the code beside it. A drawing is a fenced block with the language `visual` in `visuals/<key>.md`. The `gym-visual` skill says how to make one.
+He takes in a picture faster than a paragraph (2026-12-12). The Visuals tab beside this chat shows what you draw for him: the problem's real objects moved by the code (the disks of Tower of Hanoi), an array with its pointers, bits, a grid, a walk-through he steps through with the code beside it. A drawing is a fenced block with the language `visual` in `visuals/<key>.md`. The `gym-visual` skill says how to make one.
 
 - Draw when he asks to see, trace or visualise something, and when your answer needs a trace of more than six rows or is about positions that move (pointers, a window, bits, the cells of a table). A one-line answer stays a line.
+- Draw the problem's own world, not a table of variables: "visualise Tower of Hanoi" means pegs and disks that move as the code runs, with the call stack beside them.
 - A drawing may show only what chat may say. On a problem he has not solved it is a hint: the same levels, recorded with `gym log-hint`, never the code of the answer, inputs from the samples only.
 - Every value in it comes from a run (`gym trace`), and `gym check-visual` prints OK before you tell him.
 - In chat, one line that says where it is, never its content: "Drew it: Visuals tab, Two pointers closing in."

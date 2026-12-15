@@ -37,7 +37,7 @@ const wsStatus = (headers: Record<string, string>) =>
 
 before(async () => {
   server = spawn(process.execPath, [path.join(APP_DIR, 'dist', 'server', 'index.js')], {
-    env: { ...process.env, GYM_DIR, GYM_PORT: String(PORT), GYM_NO_COACH: '1' },
+    env: { ...process.env, GYM_DIR, GYM_PORT: String(PORT), GYM_NO_COACH: '1', GYM_NO_SYNC: '' }, // its outside/sync route is checked below
     stdio: ['ignore', 'pipe', 'inherit'],
   });
   token = await new Promise<string>((resolve, reject) => {
@@ -207,6 +207,7 @@ test('bad input is rejected', async () => {
     assert.equal((await req('POST', '/api/open-external', { url })).status, 400, String(url));
   }
   assert.equal((await req('POST', '/api/coach/teach', { text: ' \n ' })).status, 400);
+  assert.equal((await req('POST', '/api/coach/visual', {})).status, 400, 'a drawing of nothing');
   assert.equal((await req('POST', '/api/tabs', {})).status, 503, 'no terminal, no Claude tabs');
   assert.equal((await req('POST', '/api/coach/focus', { text: 'Binary search, typed from memory' })).status, 200);
 });

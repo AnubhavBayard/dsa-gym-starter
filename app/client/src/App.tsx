@@ -8,6 +8,8 @@ import { Notes } from './pages/notes/Notes';
 import { Practice } from './pages/practice/Practice';
 import { Problems } from './pages/problems/Problems';
 import { CoachDock, type DockHandle } from './shell/CoachDock';
+import { MARK } from './shell/Mark';
+import { SettingsBody } from './shell/Settings';
 import { SetupForm, SetupGate, type SetupInfo } from './shell/Setup';
 import { clamp, DOCK, dockAt, dockMax, isSide, isSize, resetLayout, type Side, usePane } from './shell/layout';
 import { SHORTCUTS, useShortcuts } from './shell/shortcuts';
@@ -15,8 +17,8 @@ import { splashLoaded } from './shell/splash';
 import { ViewBoundary } from './shell/ViewBoundary';
 import { UpdateCard } from './shell/UpdateCard';
 import { HeaderSlots } from './shell/ViewHeader';
-import { Button, Chip, clock, dayTime, DialogHost, Keys, Level, openDialog, ProblemRefs, Switch, toast, ToastHost, TooltipHost, topicName } from './ui';
-import { Dumbbell, Grid3x3, LayoutPanelLeft, ListChecks, Network, NotebookPen, Settings2, Timer as TimerIcon, Trophy, UserRound } from './ui/icons';
+import { Chip, clock, dayTime, DialogHost, Level, openDialog, ProblemRefs, toast, ToastHost, TooltipHost, topicName } from './ui';
+import { Dumbbell, Grid3x3, LayoutPanelLeft, ListChecks, Network, NotebookPen, Puzzle, Settings2, Timer as TimerIcon, Trophy, UserRound } from './ui/icons';
 import { useNow } from './util';
 
 export interface ProblemRow {
@@ -24,6 +26,7 @@ export interface ProblemRow {
   score: number | null; wrong: number; submissions: number; hints: number; reveals: number; firstAcTs: string | null;
   timeToAcSec: number | null; firstActivity: string | null; lastActivity: string | null; why: string;
   source: { platform: string; num: string; difficulty: string; url: string } | null;
+  origin: { site: string; url: string; group: string } | null; // sent by the Competitive Companion extension: samples only, never scored
 }
 export interface Boot {
   problems: ProblemRow[];
@@ -46,15 +49,6 @@ export const VIEWS = [
 export type View = (typeof VIEWS)[number]['id'];
 const viewFromHash = (): View => VIEWS.find((v) => location.hash === `#/${v.id}`)?.id ?? 'practice';
 
-/** The app mark: a barbell (chalk plates, blue grips). */
-const MARK = (
-  <svg className="mark" viewBox="0 0 32 32" aria-hidden="true">
-    <rect className="mark-bar" x="4" y="14.5" width="24" height="3" rx="1.5" /><rect className="mark-out" x="5" y="10" width="4" height="12" rx="1.5" />
-    <rect className="mark-in" x="10.5" y="6" width="4.5" height="20" rx="1.5" /><rect className="mark-in" x="17" y="6" width="4.5" height="20" rx="1.5" />
-    <rect className="mark-out" x="23" y="10" width="4" height="12" rx="1.5" />
-  </svg>
-);
-
 /** One chip, one place, always last in the top bar. On Practice: the counter since the problem was first opened.
  *  Elsewhere: the open problem's name, a link back to Practice, with the counter while under 24 h. Nothing open: a dashed slot.
  *  Over 24 h, Practice too drops the counter and says how many days ago it was opened. */
@@ -70,25 +64,6 @@ function Timer({ onPractice, title, openedAt }: { onPractice: boolean; title: st
   // over 24 h a counter is no use (a 493-hour count reads as broken): say when it was opened, as the other views do
   if (onPractice) return <div className="timer" data-tip={tip} role="timer" aria-label={`Time on ${title}`}><TimerIcon aria-hidden="true" />{days ? <span className="num">opened {days} d ago</span> : count}</div>;
   return <a className="timer" href="#/practice" data-tip={tip} aria-label={`${title}: back to Practice`}><TimerIcon aria-hidden="true" /><span className="timer-name">{title}</span>{!days && count}</a>;
-}
-
-function SettingsBody({ reviews, onReviews, side, onSide, close, onProfile }: { reviews: boolean; onReviews(on: boolean): void; side: Side; onSide(to: Side): void; close(): void; onProfile(): void }) {
-  const [on, setOn] = useState(reviews);
-  const [left, setLeft] = useState(side === 'left'); // a copy, as `on` is: the dialog keeps the props it opened with
-  const keys: [string, string][] = [
-    ...VIEWS.map((v, i): [string, string] => [v.label, SHORTCUTS.views[i]]), ['Coach dock', SHORTCUTS.dock], ['Grow dock', left ? SHORTCUTS.dockShut : SHORTCUTS.dockGrow], ['Collapse dock', left ? SHORTCUTS.dockGrow : SHORTCUTS.dockShut], ['Dock normal size', SHORTCUTS.dockNormal], ['Dock to the left', SHORTCUTS.dockLeft], ['Dock to the right', SHORTCUTS.dockRight], ['Next dock tab', SHORTCUTS.tabs], ['Previous dock tab', SHORTCUTS.tabsBack], ['Hint', SHORTCUTS.hint],
-    ['New problem', SHORTCUTS.newProblem], ['Run', 'Ctrl+Enter'], ['Submit', 'Ctrl+Shift+Enter'], ['Settings', SHORTCUTS.settings],
-  ];
-  return (
-    <>
-      <Switch checked={on} onChange={(v) => { setOn(v); onReviews(v); }} tip="The coach reviews every submission">Auto-review</Switch>
-      {/* in Settings, not the dock's header: a sixth button there cut the Advice tab's "new" off at the dock's default width */}
-      <Switch checked={left} onChange={(v) => { setLeft(v); onSide(v ? 'left' : 'right'); }} tip="Left of the page, next to the rail">Coach dock on the left</Switch>
-      <Button icon={UserRound} data-action="profile" onClick={onProfile}>Profile, handles and agent</Button>
-      <dl className="keys-list">{keys.map(([what, combo]) => <div key={what}><dt>{what}</dt><dd><Keys combo={combo} /></dd></div>)}</dl>
-      <div className="dialog-foot"><Button variant="primary" data-autofocus onClick={close}>Done<Keys combo="Esc" /></Button></div>
-    </>
-  );
 }
 
 export function App() {
@@ -148,8 +123,9 @@ export function App() {
       if (msg.t === 'new-problem') {
         // topic and level come with the message since 2026-11-21; an older server sends neither
         toast({
-          tone: 'info',
-          message: <>New from the coach <b>{msg.title}</b>{msg.topic && <> <Chip>{topicName(msg.topic)}</Chip></>}{msg.level && <> <Level n={msg.level} show="word" /></>}</>,
+          tone: 'info', icon: msg.from ? Puzzle : undefined, // a page of his browser sent it, not the coach
+          message: msg.from ? <>{msg.again ? 'Samples updated' : `From ${msg.from}`} <b>{msg.title}</b></>
+            : <>New from the coach <b>{msg.title}</b>{msg.topic && <> <Chip>{topicName(msg.topic)}</Chip></>}{msg.level && <> <Level n={msg.level} show="word" /></>}</>,
           action: { label: 'Open now', run: () => open(msg.id) },
         });
       }
@@ -169,7 +145,7 @@ export function App() {
   );
   const settings = () => {
     if (!boot) return;
-    void openDialog({ title: 'Settings', icon: Settings2, render: (close) => <SettingsBody reviews={boot.settings.coachReviews} onReviews={setReviews} side={side} onSide={setSide} close={() => close(null)} onProfile={() => { close(null); profile(); }} /> });
+    void openDialog({ title: 'Settings', icon: Settings2, render: (close) => <SettingsBody reviews={boot.settings.coachReviews} onReviews={setReviews} side={side} onSide={setSide} views={VIEWS.map((v) => v.label)} close={() => close(null)} onProfile={() => { close(null); profile(); }} /> });
   };
   // handles and agent, after the first run: the same form as the first-run screen, in a dialog (another agent restarts the dock)
   const profile = () => api<SetupInfo>('GET', 'setup').then(
@@ -232,7 +208,7 @@ export function App() {
             {!boot ? <div className="views"><div className="view pad muted">Loading…</div></div> : (
               <div className="views">
                 {/* Practice is always mounted; every other view mounts on its first visit and then stays mounted (hidden),
-                    so a view switch (Ctrl+1..5 works from inside text fields too) never throws away a draft, a filter or a sort .
+                    so a view switch (Alt+1..6 works from inside text fields too) never throws away a draft, a filter or a sort .
                     Each view sits in its own boundary: one that throws shows an error block, and the rail, top bar and coach dock stay */}
                 <div className="view" data-view="practice" hidden={view !== 'practice'}>
                   <ViewBoundary name="Practice"><Practice boot={boot} problemId={current} visible={view === 'practice'} dataVersion={dataVersion} onOpened={setOpenedAt} onChanged={refresh} onOpen={open} onBrowse={() => go('problems')} /></ViewBoundary>

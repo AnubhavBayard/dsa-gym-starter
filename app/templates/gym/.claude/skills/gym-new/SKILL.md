@@ -1,6 +1,6 @@
 ---
 name: gym-new
-description: Create a new practice problem at the student's level. Use when he asks for a new problem or the app sends /gym-new. Arguments are optional: topic and level.
+description: Give a new practice problem, LeetCode's own when it has that type, else one you write, at the student's level. Use when he asks for a new problem or the app sends /gym-new. Arguments are optional: topic and level.
 argument-hint: "[topic] [level]"
 ---
 
@@ -22,9 +22,22 @@ Level: a new topic starts at 1. Move up one level after two clean solves (score 
 
 Topics must come from `gym tags`.
 
-### A LeetCode problem instead
+### LeetCode first
 
-If a free LeetCode problem fits the topic and level and he would benefit from that exact classic, you may add it instead of writing one: `gym add-leetcode <slug|number> --why '<why this problem now>'` (CLAUDE.md, "LeetCode problems"), then go to step 5 and skip the rest. It has no hidden tests aimed at his mistakes, so write your own when a target mistake matters. Never give him a link. If the command says Run is not built for it, tell him that problem needs trees, graphs or linked lists, which still have to be built in the app; Submit works.
+Before you write anything, ask: does LeetCode have a free problem of this type, at this level? If it does, add that one and do not write your own: he solves it here and the same Submit counts on his LeetCode too (his rule, 2026-12-15).
+
+1. Look at the folder names in `problems/` and pass over any he already has. Pick the LeetCode problem whose main idea is this topic, not one that only touches it.
+2. `gym add-leetcode <slug> --why '<why this problem now>'` (CLAUDE.md, "LeetCode problems"). Use the slug, not a number from memory: a wrong number adds another problem. Check that the id it prints is the problem you meant.
+3. When two fit, take one that prints `Run on this laptop: ready`. If the one you added is not built for Run, tell him that problem needs trees, graphs or linked lists, which still have to be built in the app; Submit works.
+4. Go to step 5 and skip the rest. Never give him a link.
+
+Write your own (steps 2 to 4) only when:
+
+- LeetCode has no free problem of this type at his level (a pattern to print, plain input and output, one STL tool on its own), or he has them all;
+- a mistake he keeps making needs hidden tests aimed at it, and he has already solved a LeetCode problem on this idea;
+- he asks for one of yours, or `gym add-leetcode` fails because LeetCode cannot be reached.
+
+When you write your own, say in one short clause why LeetCode was not used.
 
 ## 2. Choose what the hidden tests aim at
 
@@ -43,7 +56,7 @@ Never reveal the targets or the cases they test: not in `problem.md`, `why`, `ap
    - At least eight hidden tests named `NN-label.in` in this order: small cases, edge cases, large cases. Cover: the smallest legal input (label contains `min`), each target case, values at both ends and outside the range, repeats if the statement allows them, and the largest legal input (label contains `max`). Example: `02-min-n1.in`, `04-appears-once.in`, `10-max.in`.
    - Use `ref/gen.py` for large or random inputs. It runs from the problem folder, writes into `tests/`, and must call `random.seed(<fixed number>)`. Make two or more large tests, so a slow solution fails clearly.
    - Keep any single output under 1 MB.
-6. `ref/solution.cpp`: the reference solution, in his style (`#include <bits/stdc++.h>`, `using namespace std;`, stdin/stdout). It must compile with no warnings.
+6. `ref/solution.cpp`: the reference solution, in his style (`#include <bits/stdc++.h>`, `using namespace std;`, stdin/stdout). It must compile with no warnings. Begin `main` with `ios::sync_with_stdio(false);` and `cin.tie(nullptr);`: the build times it against the limit, and on a Mac plain `cin` took 14 times as long to read a 3 MB input.
 7. `ref/naive.cpp`: the approach that should NOT pass (for example a linear scan per query). Without it he can pass with the loop he already knows.
 8. `ref/brute.cpp` (optional): an obviously-correct slow solution to cross-check the reference.
 9. `approach.md`: three to five nudges he may open before solving, each a `## ` heading phrased as a question with one or two sentences under it. Each makes him think; none states the answer. Order them from vaguest to most specific: what makes the obvious way too slow, what the input gives for free, a small case from the samples to try by hand. Never the algorithm's name, never code, never an input or edge case that only the hidden tests show (no "try N = 1", "a value at the end", "appears once"), no "before you submit" checklist.

@@ -201,7 +201,12 @@ export function revealFailingTest(n: number) {
 }
 
 export function isSolved(id: string): boolean {
-  return loadSubmissions().some((s) => s.problem === id && s.verdict === 'AC');
+  if (!loadSubmissions().some((s) => s.problem === id && s.verdict === 'AC')) return false;
+  try {
+    return !loadMeta(id).origin; // from another site: the gym has that page's samples only, and a pass on them is not a solve
+  } catch {
+    return true; // the problem's folder is gone; its record stays what it was
+  }
 }
 export function solutionViewed(id: string): boolean {
   return loadEvents().some((e) => e.type === 'solution-viewed' && e.problem === id);

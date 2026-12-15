@@ -2,6 +2,8 @@ import './env';
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import * as c from '../shared/contests';
+import { lcSubmit } from '../shared/leetcode';
+import { writeJson, P } from '../shared/store';
 
 test('contests: each platform list is parsed; a sync drops finished ones, sorts, and keeps a failed platform\'s earlier contests', async () => {
   const cf = c.parseCodeforcesContests({ result: [
@@ -37,4 +39,26 @@ test('contests: each platform list is parsed; a sync drops finished ones, sorts,
   const third = await c.syncContests({ codeforces: async () => cf.slice(0, 3), leetcode: async () => { throw new Error('HTTP 500'); } }, now);
   assert.deepEqual(third.list.map((x) => x.id), ['2', '1', '3'], 'the failed platform has nothing kept by now: its contest was dropped as finished');
   assert.deepEqual(c.loadContests().list.length, 3);
+});
+
+test('a running LeetCode contest stays through a sync that drops it, and LeetCode Submit refuses while it runs', async () => {
+  const start = Date.parse('2033-01-02T02:30:00Z');
+  const weekly = { platform: 'leetcode', id: 'weekly-contest-9', name: 'Weekly Contest 9', start: new Date(start).toISOString(), minutes: 90, rated: true, url: 'https://leetcode.com/contest/weekly-contest-9' };
+  writeJson(P.data('contests.json'), { at: null, errors: {}, list: [weekly] });
+  const during = start + 10 * 60000;
+  const synced = await c.syncContests({ leetcode: async () => [] }, during); // the list no longer names the running contest
+  assert.deepEqual(synced.list.map((x) => x.id), ['weekly-contest-9']);
+  assert.equal(c.liveContest('leetcode', during)?.id, 'weekly-contest-9');
+  assert.equal(c.liveContest('leetcode', start - 1), undefined, 'not before it starts');
+  assert.equal(c.liveContest('leetcode', start + 90 * 60000), undefined, 'not once it ends');
+  assert.equal(c.liveContest('codeforces', during), undefined);
+  assert.deepEqual((await c.syncContests({ leetcode: async () => [] }, start + 91 * 60000)).list, [], 'dropped once over');
+
+  assert.equal(process.env.GYM_NO_SYNC, '1', 'never let this test reach leetcode.com');
+  // a contest running now: Submit stops before any LeetCode call; after it, GYM_NO_SYNC (test/env.ts) refuses the call
+  const now = Date.now();
+  writeJson(P.data('contests.json'), { at: null, errors: {}, list: [{ ...weekly, start: new Date(now - 60000).toISOString() }] });
+  await assert.rejects(lcSubmit({ slug: 'two-sum', questionId: '1' } as any, 'class Solution {};'), /Submit to LeetCode is off while "Weekly Contest 9" runs \(until \d\d:\d\d\)/);
+  writeJson(P.data('contests.json'), { at: null, errors: {}, list: [{ ...weekly, start: new Date(now - 91 * 60000).toISOString() }] });
+  await assert.rejects(lcSubmit({ slug: 'two-sum', questionId: '1' } as any, 'class Solution {};'), /LeetCode calls are switched off here/, 'after the contest the guard lets it through');
 });

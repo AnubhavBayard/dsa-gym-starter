@@ -4,8 +4,9 @@ import { api } from '../../api';
 import { Chip, dayTime, HoverCard, IconButton, PlatformIcon, toast, ToggleChip, topicName, Verdict } from '../../ui';
 import { Bug, Check, CircleAlert, RefreshCw, Sprout, Target } from '../../ui/icons';
 import { isStringList, useStored } from '../../util';
-import { addDays, COUNT_STEPS, cBin, dm, Legend, localDay, mBin, monthLabels, plural, type Stats, WD } from './heat';
+import { addDays, cBin, dm, Legend, localDay, mBin, monthLabels, plural, type Stats, WD } from './heat';
 
+const MONTH_STEPS: [string, string][] = [['h2', ''], ['h3', ''], ['h4', ''], ['h5', '']];
 const WEEKS = 52; // drawn in full: 26 shown, 40 when the panel has the whole row (view 1000px or less), 52 from a 1400px view (dashboard.css)
 
 export function Activity({ stats, today, monday }: { stats: Stats; today: string; monday: string }) {
@@ -22,6 +23,11 @@ export function Activity({ stats, today, monday }: { stats: Stats; today: string
     return t;
   };
   const days = sum('days'), accepted = sum('accepted'), series = mode === 'days' ? days : accepted;
+  // Each month is shaded against its own busiest day (his ask, 2026-12-13: "relative, month wise"): a day's shade is its
+  // share of that month's top, in quarters, so a quiet month still shows its better days. The exact count is in the card.
+  const top: Record<string, number> = {};
+  for (const [d, n] of Object.entries(series)) if (d <= today) top[d.slice(0, 7)] = Math.max(top[d.slice(0, 7)] ?? 0, n);
+  const rBin = (day: string, n: number) => (n === 0 ? 'h0' : 'h' + (1 + Math.ceil((4 * n) / top[day.slice(0, 7)])));
   // A platform shows the verdicts of only its newest submissions: before its `acceptedFrom`, the accepted of a day it
   // had submissions on are "at least" what is listed, and "not known" when none is. Never drawn or counted as a plain 0.
   const partial = (s: (typeof sources)[number], day: string) => !!s.acceptedFrom && day < s.acceptedFrom && s.days[day] > 0;
@@ -113,7 +119,7 @@ export function Activity({ stats, today, monday }: { stats: Stats; today: string
                 const day = w[di], old = wi < 12 ? ' wk-old' : wi < 26 ? ' wk-old wk-mid' : '';
                 if (day > today) return <i key={wi} className={`cell is-future${old}`} />;
                 const n = series[day] ?? 0, least = mode === 'accepted' && open.has(day);
-                return <i key={wi} className={`cell ${least && !n ? 'h0 is-unknown' : cBin(n)}${day === today ? ' is-today' : ''}${old}`} data-card={day} data-day={day} data-n={n} data-least={least || undefined}
+                return <i key={wi} className={`cell ${least && !n ? 'h0 is-unknown' : rBin(day, n)}${day === today ? ' is-today' : ''}${old}`} data-card={day} data-day={day} data-n={n} data-least={least || undefined}
                   role="img" aria-label={`${d} ${dm(day)}: ${least ? (n ? `at least ${n} accepted` : 'accepted not known') : plural(n, mode === 'days' ? 'submission' : 'accepted submission')}`}
                   tabIndex={day === tabDay ? 0 : -1} onFocus={() => setStop(day)} />;
               })}
@@ -125,7 +131,7 @@ export function Activity({ stats, today, monday }: { stats: Stats; today: string
         {mode === 'accepted' && [26, 40, 52].map((n) => [...open].some((d) => d >= weeks[WEEKS - n][0] && !accepted[d]) && (
           <span key={n} className={`only-${n}`}><span className="legend" data-legend="unknown"><i className="cell h0 is-unknown" />not known</span></span>
         ))}
-        <Legend pre="0" steps={COUNT_STEPS} post="a day" />
+        <span data-tip="Each month is shaded against its own busiest day. Hover a day for its count."><Legend pre="less" steps={MONTH_STEPS} post="more, per month" /></span>
       </div>
     </section>
   );

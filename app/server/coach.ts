@@ -6,13 +6,15 @@ import path from 'node:path';
 import type { WebSocket } from 'ws';
 import type { IPty } from 'node-pty';
 import { agentLaunch, plainText } from '../shared/agent';
+import { chatSessionStart, takesImages } from './chat';
 import { openRouterEnv, readOpenRouterKey } from '../shared/openrouter';
 import { weekText, weeksToSummarize, writeWeek } from '../shared/chats';
-import { APP_DIR, GYM_DIR, P, isoLocal, loadCoachState, loadConfig, localDay, readJson, writeJson } from '../shared/store';
+import { GREETING } from '../shared/transcript';
+import { APP_DIR, GYM_DIR, P, isoLocal, loadCoachState, loadConfig, localDay, readJson, saveCoachState, writeJson } from '../shared/store';
 import type { CoachApi } from './index';
 
 const REPLAY_MAX = 200 * 1024;
-const GREETING = 'Greet me in at most three lines: what I did last time, one thing to work on today, then ask what I want to do.';
+const IMAGE_PASTE_MS = 1200; // between a pasted image path and the next key: Claude Code reads the file first (1,200 ms worked in the measured run; shorter was not tried)
 
 // Variables that belong to a parent Claude Code session (when the server is started from one).
 const PARENT_SESSION_VARS = [
@@ -49,14 +51,30 @@ export function coachEnv(): Record<string, string> {
   // A saved OpenRouter key sends Claude Code (coach, tabs, week summaries) and Codex to OpenRouter, billed to that key.
   const orKey = readOpenRouterKey();
   if (orKey) Object.assign(env, openRouterEnv(orKey, config.openrouterModel));
-  // ~/.local/bin: where graphify lives; the app grid's PATH may not have it.
-  env.PATH = [path.join(GYM_DIR, 'bin'), path.dirname(process.execPath), env.PATH || '/usr/local/bin:/usr/bin:/bin', path.join(os.homedir(), '.local', 'bin')].join(':');
+  // ~/.local/bin: where graphify lives; the app grid's PATH may not have it. macOS: an app opened from Finder does not
+  // get Homebrew's folders either (an agent installed with brew lives there).
+  const brew = process.platform === 'darwin' ? ['/opt/homebrew/bin', '/usr/local/bin'] : [];
+  env.PATH = [path.join(GYM_DIR, 'bin'), path.dirname(process.execPath), env.PATH || '/usr/local/bin:/usr/bin:/bin', path.join(os.homedir(), '.local', 'bin'), ...brew].join(':');
   env.TERM = 'xterm-256color';
   env.COLORTERM = 'truecolor';
   env.GYM_DIR = GYM_DIR;
   env.GYM_APP_DIR = APP_DIR;
   env.GYM_NODE = process.execPath;
   return env;
+}
+
+/** node-pty. Its macOS builds (1.1.0) ship spawn-helper without the executable bit, and every pty then fails with
+ *  "posix_spawnp failed": set it first. */
+export function nodePty(): typeof import('node-pty') {
+  if (process.platform === 'darwin') {
+    try {
+      fs.chmodSync(path.join(path.dirname(require.resolve('node-pty')), '..', 'prebuilds', `darwin-${process.arch}`, 'spawn-helper'), 0o755);
+    } catch {
+      /* built from source: build/Release has its own helper */
+    }
+  }
+  // eslint-disable-next-line @typescript-eslint/no-require-imports
+  return require('node-pty');
 }
 
 /** Claude Code keeps each folder's conversations in <config dir>/projects/<folder path with dashes>/. */
@@ -121,8 +139,7 @@ export async function summarizeWeeks(): Promise<void> {
 }
 
 export function startCoach(opts: { broadcast(msg: object): void }): CoachApi {
-  // eslint-disable-next-line @typescript-eslint/no-require-imports
-  const pty: typeof import('node-pty') = require('node-pty'); // throws if the native module is missing
+  const pty = nodePty(); // throws if the native module is missing
   let term: IPty | null = null;
   let replay = '';
   let size = { cols: 100, rows: 30 };
@@ -130,21 +147,52 @@ export function startCoach(opts: { broadcast(msg: object): void }): CoachApi {
   let ready = false; // a hook has fired since this pty started: Claude Code is past its startup dialogs
   let busy = false;
   let sending = false;
+  let typing = false; // a request's text is in the prompt and its Enter is still to come
   let busySince = 0;
   let command = '';
   let claude = true; // the dock runs Claude Code: its hooks say when it is ready and busy (the others have none)
   let started = false; // the first start has happened (it waits for the pane's size)
-  const pending = new Map<string, string>(); // at most one request per kind
+  const pending = new Map<string, { text: string; files: string[] }>(); // at most one request per kind; each chat message is its own kind, so they queue in order
   const setBusy = (b: boolean) => {
     if (b && !busy) busySince = Date.now();
     busy = b;
   };
 
-  const status = () => ({ available: true, running: !!term || !started, ready, busy: busy || sending, pending: [...pending.keys()] }); // waiting for the pane's size counts as starting
+  // An agent without hooks may open on a question of its own (to trust the folder, to sign in, to update), and what is
+  // typed then answers that question. So until its first turn, nothing is typed while its screen shows one, and the coach
+  // is not ready. The words were measured on Codex CLI 0.162.1 and Gemini CLI 0.73.0 (2026-12-15); Antigravity CLI's were
+  // read from the text inside its program (1.1.3), not seen on a screen.
+  // shortcut: a question worded otherwise is not seen, add its words when an agent changes them.
+  const QUESTION = /Trust this folder\?|Sign in with ChatGPT|Trust folder \(|Don.t trust|How would you like to authenticate|Waiting for authentication|Update available|Do you trust the contents|Select login method|authorization code|Choose your color scheme/;
+  let opening = false; // no turn yet since this start: later, the same words can be part of an answer
+  let screen = ''; // what it has printed since it last cleared its screen, as plain words
+  const held = () => opening && QUESTION.test(screen);
+  let wasHeld = false;
+  let looking = false;
+  let pastes = false; // the agent has switched bracketed paste on
+
+  const status = () => ({ available: true, running: !!term || !started, ready: ready && !held(), asks: held(), busy: busy || sending, pending: [...new Set([...pending.keys()].map((k) => (k.startsWith('chat-') ? 'message' : k)))] }); // waiting for the pane's size counts as starting
   const announce = () => opts.broadcast({ t: 'coach', ...status() });
   const output = (d: string) => {
     replay = (replay + d).slice(-REPLAY_MAX);
     opts.broadcast({ t: 'term', d });
+    const on = d.lastIndexOf('\x1b[?2004h');
+    const offAt = d.lastIndexOf('\x1b[?2004l');
+    if (on !== offAt) pastes = on > offAt;
+    if (!opening) return;
+    // Codex clears with ESC[J when its question is answered, Gemini CLI clears each line it redraws (ESC[2K)
+    const cleared = Math.max(...['\x1b[J', '\x1b[0J', '\x1b[2J', '\x1b[2K'].map((c) => d.lastIndexOf(c)));
+    const words = d.slice(Math.max(cleared, 0)).replace(/\x1b\][^\x07\x1b]*(\x07|\x1b\\)/g, '').replace(/\x1b\[[0-9;?<>=]*[a-zA-Z~]/g, ' ').replace(/[\x00-\x1f]+/g, ' ');
+    screen = `${cleared < 0 ? screen : ''}${words}`.replace(/ {2,}/g, ' ').slice(-4000);
+    if (looking) return;
+    looking = true;
+    setTimeout(() => { // a redraw comes in pieces: look when it is whole
+      looking = false;
+      if (held() === wasHeld) return;
+      wasHeld = !wasHeld;
+      announce();
+      if (!wasHeld) setTimeout(flush, 1000).unref(); // the question is answered: what waited can go
+    }, 200).unref();
   };
 
   function start(resume: boolean, greet = !resume) {
@@ -170,14 +218,29 @@ export function startCoach(opts: { broadcast(msg: object): void }): CoachApi {
       const today = localDay(new Date());
       if (app.lastGreetDay !== today) {
         writeJson(P.data('app.json'), { ...app, lastGreetDay: today });
+        if (config.agent === 'antigravity') args.push('--prompt-interactive'); // its flag for a first message that keeps the session open
         args.push(GREETING);
       }
     }
     replay = '';
+    screen = '';
+    opening = !claude;
+    pastes = false;
+    wasHeld = false;
     ready = false;
     busy = false;
     sending = false;
     spawnedAt = isoLocal();
+    chatSessionStart();
+    if (!resume) {
+      // a new conversation: the chat view must not show the last one while this one starts (its hooks name the new file)
+      try {
+        const s = loadCoachState();
+        if (s.transcript) saveCoachState({ ...s, transcript: undefined });
+      } catch {
+        /* an unreadable state file: the first hook writes a good one */
+      }
+    }
     opts.broadcast({ t: 'term-reset' });
     try {
       term = pty.spawn(command, args, { name: 'xterm-256color', cols: size.cols, rows: size.rows, cwd: GYM_DIR, env: coachEnv() });
@@ -188,8 +251,7 @@ export function startCoach(opts: { broadcast(msg: object): void }): CoachApi {
       return;
     }
     const mine = term;
-    // ponytail: no hook tells these agents they are ready, so a wait stands in. shortcut: a first-run trust question of
-    // the agent can still be open when the wait ends, upgrade if one eats a request.
+    // ponytail: no hook tells these agents they are ready, so a wait stands in (a question they open on holds it longer).
     if (!claude) {
       setTimeout(() => {
         if (term !== mine) return;
@@ -212,21 +274,34 @@ export function startCoach(opts: { broadcast(msg: object): void }): CoachApi {
 
   /** Type a message into Claude Code: text first, a pause, then a lone carriage return. */
   function flush() {
-    if (!term || !ready || busy || sending || !pending.size) return;
-    const [kind, text] = pending.entries().next().value as [string, string];
+    // Claude Code takes a request when its turn has ended; the others line up what is typed while they work
+    if (!term || !ready || held() || (busy && claude) || sending || !pending.size) return;
+    const [kind, { text, files }] = pending.entries().next().value as [string, { text: string; files: string[] }];
     pending.delete(kind);
     sending = true;
+    typing = true;
     const target = term;
-    target.write(claude ? text : plainText(text));
+    // An image goes in the way a dragged file does: its path, pasted. Claude Code and Codex make that "[Image #1]" and
+    // read the file themselves (measured on 2.1.347 and 0.162.1).
+    const images = takesImages() ? files : [];
+    images.forEach((f, i) => setTimeout(() => { if (term === target) target.write(`\x1b[200~${f}\x1b[201~`); }, i * IMAGE_PASTE_MS));
     setTimeout(() => {
-      if (term === target) target.write('\r');
-      // The UserPromptSubmit hook marks the coach busy. If it never fires, do not stay stuck.
+      if (term !== target) return void (typing = false);
+      // Codex takes fast typing for a paste and the Enter after it for a new line, so a long message waited in its prompt
+      // and the next one was joined to it (measured on 0.162.1): it gets a paste with a clear end. Claude Code is typed
+      // to, as it marks what is pasted.
+      target.write(claude ? text : pastes ? `\x1b[200~${plainText(text)}\x1b[201~` : plainText(text));
       setTimeout(() => {
-        sending = false;
-        announce();
-        flush();
-      }, 3000);
-    }, 150);
+        if (term === target) target.write('\r');
+        typing = false;
+        // The UserPromptSubmit hook marks the coach busy. If it never fires, do not stay stuck.
+        setTimeout(() => {
+          sending = false;
+          announce();
+          flush();
+        }, 3000);
+      }, 150);
+    }, images.length * IMAGE_PASTE_MS);
     announce();
   }
 
@@ -235,8 +310,8 @@ export function startCoach(opts: { broadcast(msg: object): void }): CoachApi {
   // state from outside, so ask it whenever the coach has looked busy for a while.
   let asking = false;
   const gymReal = fs.realpathSync(GYM_DIR);
-  const poll = setInterval(() => {
-    if (!term || !ready || !busy || asking || Date.now() - busySince < 8000) return;
+  const askIdle = (soon = false) => {
+    if (!claude || !term || !ready || !busy || asking || (!soon && Date.now() - busySince < 8000)) return;
     asking = true;
     const pid = term.pid;
     execFile(command, ['agents', '--json'], { env: coachEnv(), cwd: GYM_DIR, timeout: 5000 }, (err, stdout) => {
@@ -253,7 +328,8 @@ export function startCoach(opts: { broadcast(msg: object): void }): CoachApi {
         /* not Claude Code, or a version without this command: keep the hook-based state */
       }
     });
-  }, 4000);
+  };
+  const poll = setInterval(askIdle, 4000);
   poll.unref();
 
   // The owner (2026-11-20): the coach should remember earlier chats. Restart still gives a fresh one.
@@ -294,10 +370,21 @@ export function startCoach(opts: { broadcast(msg: object): void }): CoachApi {
         }
       }
     },
-    request(kind, text) {
-      pending.set(kind, text);
+    request(kind, text, files = []) {
+      pending.set(kind, { text, files });
       announce();
       flush();
+    },
+    interrupt() {
+      if (!term || (!busy && !sending)) return;
+      // Esc stops a turn in Claude Code, Codex and Gemini CLI. While a request is being typed it would clear the line: wait for its Enter.
+      if (typing) return void setTimeout(() => this.interrupt(), 300);
+      term.write('\x1b');
+      // no hook says it stopped (see askIdle): ask now, not after the usual wait, so the chat's Stop is seen to work
+      for (const ms of [700, 2000]) setTimeout(() => askIdle(true), ms).unref();
+      // the others cannot be asked, and Gemini CLI's file does not say it: take it as stopped. If it is not, the next line
+      // of its file says so (agentBusy).
+      if (!claude) setTimeout(() => { if (busy) { setBusy(false); announce(); } }, 700).unref();
     },
     restart(resume) {
       started = true;
@@ -311,6 +398,13 @@ export function startCoach(opts: { broadcast(msg: object): void }): CoachApi {
         /* already gone */
       }
       start(resume);
+    },
+    agentBusy(b) {
+      if (claude || !term) return;
+      if (b) opening = false;
+      if (b === busy) return;
+      setBusy(b);
+      announce();
     },
     onCoachStateFile() {
       // The hooks (gym context / gym coach-idle) write data/coach.json.
@@ -341,6 +435,18 @@ export function startCoach(opts: { broadcast(msg: object): void }): CoachApi {
 /** Fallback when the embedded pane cannot work: an external terminal in gym/. */
 export function openExternalTerminal(): void {
   const { command, args } = agentLaunch(loadConfig(), !!readOpenRouterKey());
+  if (process.platform === 'darwin') {
+    // Terminal.app runs a .command file in a new window, in the login shell's environment: the file adds what coachEnv()
+    // adds. An OpenRouter key is never written to a file: with one, that window runs the agent on its own login.
+    const q = (s: string) => `'${s.replace(/'/g, `'\\''`)}'`;
+    const file = path.join(os.tmpdir(), 'dsa-gym-coach.command');
+    const unset = loadConfig().useApiKeyFromEnv ? '' : 'unset ANTHROPIC_API_KEY ANTHROPIC_AUTH_TOKEN\n';
+    const vars = `GYM_DIR=${q(GYM_DIR)} GYM_APP_DIR=${q(APP_DIR)} GYM_NODE=${q(process.execPath)} PATH=${q(path.join(GYM_DIR, 'bin'))}:${q(path.dirname(process.execPath))}:"$PATH"`;
+    fs.writeFileSync(file, `#!/bin/sh\n${unset}export ${vars}\ncd "$GYM_DIR" && exec ${[command, ...args].map(q).join(' ')}\n`);
+    fs.chmodSync(file, 0o700);
+    spawnProcess('open', ['-a', 'Terminal', file], { detached: true, stdio: 'ignore' }).on('error', () => {}).unref();
+    return;
+  }
   spawnProcess('gnome-terminal', [`--working-directory=${GYM_DIR}`, '--', command, ...args], {
     env: coachEnv(),
     detached: true,

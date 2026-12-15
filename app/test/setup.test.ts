@@ -21,15 +21,18 @@ test('config defaults: not set up, Claude Code, nothing linked; an old config.js
 });
 
 test('a gym an older version marked set up without asking gets the screen again, keeping what it has', () => {
+  fs.rmSync(P.config(), { force: true }); // the test above wrote one, and initGym keeps it
   initGym();
   assert.equal(fs.existsSync(path.join(GYM_DIR, 'AGENTS.md')), true, 'initGym copies the Codex file');
   assert.equal(fs.existsSync(path.join(GYM_DIR, 'GEMINI.md')), true, 'and the Gemini file');
+  assert.equal(loadConfig().agent, 'antigravity', 'a new gym starts on Antigravity CLI');
   assert.equal(reopenUnansweredSetup(), false, 'a new gym is not set up: nothing to reopen');
 
   // what 0.1.1 wrote for a gym in use: the flag, no profile
   writeJson(P.config(), { port: 4517, setupDone: true, platforms: { leetcode: 'someone' } });
   assert.equal(reopenUnansweredSetup(), true);
   assert.equal(loadConfig().setupDone, false);
+  assert.equal(loadConfig().agent, 'claude', 'an old gym stays on Claude Code');
   assert.equal(setupInfo('').platforms.find((p) => p.id === 'leetcode')?.handle, 'someone', 'the screen starts with the old handle');
   assert.equal(reopenUnansweredSetup(), false, 'once');
 
@@ -50,8 +53,9 @@ test('agent command: Claude Code is exactly what the app always ran; the others 
   assert.deepEqual(a, { command: '/opt/claude', args: DEFAULT_CONFIG.coachArgs, claude: true });
   assert.notEqual(a.args, base.coachArgs, 'a copy: the caller pushes --model onto it');
   assert.deepEqual(agentLaunch({ ...base, paths: { ...base.paths, claude: null } }).command, 'claude');
-  assert.deepEqual(agentLaunch({ ...base, agent: 'codex' }), { command: 'codex', args: [], claude: false });
+  assert.deepEqual(agentLaunch({ ...base, agent: 'codex' }), { command: 'codex', args: ['-c', 'check_for_update_on_startup=false'], claude: false });
   assert.deepEqual(agentLaunch({ ...base, agent: 'gemini' }), { command: 'gemini', args: [], claude: false });
+  assert.deepEqual(agentLaunch({ ...base, agent: 'antigravity' }, true), { command: 'agy', args: [], claude: false });
   assert.deepEqual(agentLaunch({ ...base, agent: 'other', agentCommand: 'aider --model "gpt 4"' }), { command: 'aider', args: ['--model', 'gpt 4'], claude: false });
   assert.throws(() => agentLaunch({ ...base, agent: 'other', agentCommand: '' }), /empty|missing/);
 });
@@ -109,6 +113,7 @@ test('saving the answers marks the gym set up, drops unlinked handles, and the i
   assert.deepEqual([c.setupDone, c.profile.name, c.platforms, c.agent, c.port], [true, 'Asha', { leetcode: 'new' }, 'gemini', 4999]);
   const info = setupInfo(path.join(GYM_DIR, 'fakebin'));
   assert.deepEqual(info.agents.map((a) => [a.id, a.installed, a.install]), [
+    ['antigravity', false, 'curl -fsSL https://antigravity.google/cli/install.sh | bash'],
     ['claude', false, 'npm install -g @anthropic-ai/claude-code'],
     ['codex', false, 'npm install -g @openai/codex'],
     ['gemini', false, 'npm install -g @google/gemini-cli'],
@@ -117,7 +122,7 @@ test('saving the answers marks the gym set up, drops unlinked handles, and the i
   assert.deepEqual(info.platforms.map((p) => p.id), ['codeforces', 'leetcode', 'codechef', 'hackerrank', 'smartinterviews']);
   assert.equal(info.platforms.find((p) => p.id === 'leetcode')!.handle, 'new');
   fs.writeFileSync(path.join(GYM_DIR, 'fakebin', 'codex'), '#!/bin/sh\n', { mode: 0o755 });
-  assert.equal(setupInfo(path.join(GYM_DIR, 'fakebin')).agents[1].installed, true);
+  assert.equal(setupInfo(path.join(GYM_DIR, 'fakebin')).agents.find((a) => a.id === 'codex')!.installed, true);
   assert.match(firstSessionText('Asha'), /My name is Asha\./);
   assert.doesNotMatch(firstSessionText(''), /My name/);
 });

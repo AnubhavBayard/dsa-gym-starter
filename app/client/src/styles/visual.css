@@ -1,7 +1,7 @@
 /* Drawings (2026-12-12): what the coach draws for him. Loaded with the drawing code, on the first page that has one.
    One vocabulary everywhere: a value is a mono box; chalk = the one being looked at; green and red are the reserved
    status colours and always come with a tick or a cross; dimmed = out of play; dashed = nothing is there.
-   Nothing moves by itself: he steps, and only colours change. */
+   Nothing moves until he steps or presses Play; then only what changed moves. */
 /* The faded right edge of a row that scrolls (an array, the code) shows only while something is hidden there: the fade's
    width is driven by the row's own scroll position, and a row with nothing to scroll has no scroll timeline, so no fade. */
 @property --vis-fade { syntax: '<length>'; inherits: false; initial-value: 0px; }
@@ -60,9 +60,6 @@
 
 .vis-steps { display: grid; gap: var(--s-2); min-width: 0; border-radius: var(--r-control); }
 .vis-steps:focus-visible { outline: none; } /* no frame inside the frame: the keycaps light up while the arrow keys step this walk-through */
-.vis-steps-keys { display: inline-flex; gap: var(--s-0); }
-.vis-steps-keys .kbd { margin: 0; color: var(--text-3); transition: color var(--t-fast), background-color var(--t-fast); }
-.vis-steps:focus-within .vis-steps-keys .kbd { color: var(--on-accent); background: var(--accent); }
 .vis-steps-bar { display: flex; align-items: center; gap: var(--s-1h); }
 .vis-steps-count { margin-left: var(--s-1); color: var(--text); font-size: var(--fs-label); font-weight: 600; font-variant-numeric: tabular-nums; white-space: nowrap; }
 .vis-steps-count i { color: var(--text-3); font-style: normal; font-weight: 400; }
@@ -111,12 +108,36 @@
 .vis-quiz-why { color: var(--text-2); font-size: var(--fs-body); }
 .vis-ask { justify-self: start; height: auto; min-height: 26px; padding-block: var(--s-1); text-align: left; white-space: normal; }
 
+.vis-compare-unit { grid-column: 2 / 4; justify-self: end; color: var(--text-3); font-size: var(--fs-meta); white-space: nowrap; } /* said once, over the numbers */
 .vis-compare-rows { display: grid; grid-template-columns: fit-content(45%) minmax(48px, 1fr) max-content; align-items: center; gap: var(--s-1h) var(--s-2h); }
 .vis-compare-label { color: var(--text-2); font-size: var(--fs-label); }
 .vis-compare-bar { height: 12px; }
 .vis-compare-bar i { display: block; height: 100%; min-width: 2px; border-radius: var(--r-cell); background: var(--text-2); }
 .vis-compare-value { justify-self: end; font: 600 var(--fs-label) var(--mono); font-variant-numeric: tabular-nums; text-align: right; white-space: nowrap; }
-.vis-compare-value small { color: var(--text-3); font-size: inherit; font-weight: 400; }
+.vis-compare-rows.has-scale .vis-compare-bar { border-radius: var(--r-cell); background: var(--hover); box-shadow: inset 0 0 0 1px var(--line-strong); } /* the whole bar is the most there can be */
+
+/* a plan as a path: a node per stage on one line, the problems of each as the chips the rest of the app uses */
+.vis-road { justify-items: stretch; width: 100%; max-width: 640px; gap: var(--s-2h); }
+.vis-road-head { display: flex; align-items: baseline; gap: var(--s-3); }
+.vis-road-count { color: var(--text-3); font-size: var(--fs-meta); font-variant-numeric: tabular-nums; }
+.vis-road-count b { color: var(--text); }
+.vis-stop { position: relative; display: grid; grid-template-columns: 24px minmax(0, 1fr); gap: var(--s-2h); padding-bottom: var(--s-4); }
+.vis-stop:last-child { padding-bottom: 0; }
+.vis-stop:not(:last-child)::before { content: ''; position: absolute; top: 24px; bottom: 0; left: 11px; width: 2px; background: var(--line-strong); }
+.vis-stop.is-over:not(:last-child)::before { background: var(--heat-4); }
+.vis-stop-node { display: grid; place-items: center; width: 24px; height: 24px; border: 1.5px solid var(--line-strong); border-radius: var(--r-pill); color: var(--text-3); font: 600 var(--fs-meta) var(--mono); }
+.vis-stop.is-over .vis-stop-node { border-color: var(--heat-4); background: var(--heat-4); color: var(--ground); }
+.vis-stop.is-over .vis-stop-node svg { width: 13px; height: 13px; stroke-width: 3; }
+.vis-stop.is-at .vis-stop-node { border-color: var(--accent); background: var(--accent); color: var(--ground); }
+.vis-stop-body { display: grid; gap: var(--s-1h); min-width: 0; padding-top: 2px; }
+.vis-stop-title { display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--s-1) var(--s-2); color: var(--text-2); font-size: var(--fs-emph); }
+.vis-stop.is-at .vis-stop-title { color: var(--text); font-weight: 600; }
+.vis-stop.is-over .vis-stop-title { color: var(--text-3); }
+.vis-stop-here, .vis-stop-solved { color: var(--text-3); font-size: var(--fs-meta); font-weight: 400; }
+.vis-stop-here { color: var(--accent); }
+.vis-stop-note { color: var(--text-2); font-size: var(--fs-label); }
+.vis-stop-problems .is-next { border-color: var(--accent); }
+.vis-stop-problems { display: flex; flex-wrap: wrap; gap: var(--s-1h); }
 .vis-note { color: var(--text-3); font-size: var(--fs-meta); }
 
 .vis-broken { display: grid; gap: var(--s-1h); margin: var(--s-2h) 0; padding: var(--s-2h) var(--s-3); border: 1px dashed var(--line-strong); border-radius: var(--r-control); } /* dashed: no drawing here yet */
@@ -130,4 +151,60 @@
 
 .vis-key { display: flex; flex-wrap: wrap; gap: var(--s-1) var(--s-3); padding-top: var(--s-2h); border-top: 1px solid var(--line); color: var(--text-3); font-size: var(--fs-meta); }
 .vis-key > span { display: inline-flex; align-items: center; gap: var(--s-1h); }
-.vis-key .vis-cell { width: 14px; min-width: 14px; height: 14px; padding: 0; }
+/* plain swatches: a small box with a tick reads as a switch */
+.vis-key i { width: 10px; height: 10px; border-radius: 2px; background: var(--accent); }
+.vis-key i.is-ref { border: 1.5px dashed var(--accent); background: none; }
+.vis-key i.is-good { background: var(--ac); }
+.vis-key i.is-bad { background: var(--wa); }
+.vis-key i.is-off { background: var(--line-strong); }
+
+/* Tree, Graph, List: the edges are one SVG under the nodes, every node a value box where shared/visual-layout.ts puts
+   it. An edge takes the marks of a cell: chalk now, dashed chalk read, green good, red bad (with a tick or a cross), faint off. */
+.vis-diagram { position: relative; flex: none; }
+.vis-diagram > svg { position: absolute; inset: 0; overflow: visible; }
+.vis-at { position: absolute; display: grid; }
+.vis-at > .vis-cell { min-width: 0; height: 30px; padding: 0; } /* 30px: NODE_H in shared/visual-layout.ts */
+.vis-null { color: var(--text-3); font-size: var(--fs-label); }
+.vis-at > .vis-ptrs { position: absolute; top: calc(100% + 2px); left: 50%; transform: translateX(-50%); }
+.vis-at > .vis-ptrs b { padding: 0 2px; border-radius: var(--r-cell); background: var(--code-bg); } /* an edge passes under a name, never through it */
+.vis-at > .vis-ptrs.is-above { top: auto; bottom: calc(100% + 2px); } /* a list's pointers stand over it: the cycle arrow runs under it */
+.vis-ptrs.is-above::before { content: none; }
+.vis-ptrs.is-above::after { content: ''; border: 4px solid transparent; border-bottom: 0; border-top-color: var(--accent); }
+.vis-edge { color: var(--text-3); fill: none; stroke: currentColor; stroke-width: 1.5; transition: color var(--t-fast); }
+.vis-edge .vis-head { fill: currentColor; stroke: none; }
+.vis-edge:is(.is-now, .is-good, .is-bad) { stroke-width: 2.5; }
+.vis-edge.is-now { color: var(--accent); }
+.vis-edge.is-ref { color: var(--accent); stroke-dasharray: 4 3; }
+.vis-edge.is-good { color: var(--ac); }
+.vis-edge.is-bad { color: var(--wa); }
+.vis-edge.is-off { color: var(--line-strong); }
+.vis-elabel { position: absolute; display: inline-flex; align-items: center; gap: 2px; padding: 0 4px; border-radius: var(--r-cell); background: var(--code-bg); color: var(--text-2); font: var(--fs-meta) / 16px var(--mono); font-variant-numeric: tabular-nums; white-space: nowrap; transform: translate(-50%, -50%); }
+.vis-elabel:is(.is-now, .is-ref) { color: var(--accent); }
+.vis-elabel.is-good { color: var(--ac); }
+.vis-elabel.is-bad { color: var(--wa); }
+.vis-elabel :is(.i, .lucide) { width: 11px; height: 11px; stroke-width: 3; }
+.vis-elabel.is-off { color: var(--text-3); }
+
+/* Scene: the real things of a problem on a stage of the coach's own units, in percent, so it fits any dock. */
+.vis-scene { width: 100%; justify-items: stretch; }
+.vis-scene-stage { position: relative; width: 100%; overflow: hidden; }
+.vis-item { position: absolute; display: grid; place-items: center; border: 1px solid var(--text-3); border-radius: var(--r-cell); background: var(--line); color: var(--text); }
+.vis-item > b { font: 600 var(--fs-label) / 1 var(--mono); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.vis-item.is-round { border-radius: var(--r-pill); }
+.vis-item.is-solid { border: 0; background: var(--line-strong); }
+.vis-item.is-frame { z-index: 1; border: 2px solid var(--text-2); background: none; } /* over the rest: a jug's glass stays visible in front of its water */
+.vis-item.is-label { border: 0; background: none; color: var(--text-2); }
+.vis-item.is-now { border-color: var(--accent); background: var(--line-strong); box-shadow: inset 0 0 0 1px var(--accent); }
+.vis-item.is-ref { border: 1px dashed var(--accent); }
+.vis-item.is-good { border-color: var(--ac); background: var(--ac-bg); }
+.vis-item.is-bad { border-color: var(--wa); background: var(--wa-bg); }
+.vis-item.is-off { border-color: var(--line); background: none; color: var(--text-3); }
+.vis-item.is-solid:is(.is-now, .is-ref) { background: color-mix(in srgb, var(--accent) 35%, var(--line-strong)); box-shadow: none; } /* under the colour of a frame, so a full jug keeps its outline */
+.vis-item.is-label:is(.is-now, .is-ref) { border: 0; background: none; box-shadow: none; color: var(--accent); }
+.vis-item.is-frame:is(.is-now, .is-ref, .is-good, .is-bad) { background: none; }
+.vis-item.is-good .vis-cell-mark { color: var(--ac); }
+.vis-item.is-bad .vis-cell-mark { color: var(--wa); }
+
+.vis-calls { display: grid; justify-items: start; gap: 2px; width: max-content; }
+.vis-call { padding: 2px var(--s-2); border-left: 2px solid var(--line-strong); color: var(--text-2); font: var(--fs-label) var(--mono); white-space: nowrap; }
+.vis-call.is-now { border-left-color: var(--accent); background: var(--hover); color: var(--text); }

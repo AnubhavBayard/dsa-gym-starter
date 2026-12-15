@@ -180,4 +180,9 @@ function startInstall() {
 export const updateRoutes: [string, RegExp, (m: RegExpExecArray, body: any) => unknown][] = [
   ['GET', /^\/api\/update$/, () => updateState()],
   ['POST', /^\/api\/update\/install$/, () => startInstall()],
+  // Settings' "Check for updates": read the latest release now. A server under test (GYM_NO_SYNC) asks nothing, as at start
+  ['POST', /^\/api\/update\/check$/, async () => {
+    if (process.env.GYM_NO_SYNC !== '1' || process.env.GYM_UPDATE_URL) await checkForUpdate();
+    return updateState();
+  }],
 ];

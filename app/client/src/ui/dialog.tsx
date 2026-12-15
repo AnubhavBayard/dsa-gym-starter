@@ -2,13 +2,13 @@
 //   if (await confirmDialog({ title, body, confirmLabel, danger })) ...
 //   const name = await promptDialog({ title, label, placeholder, initial, validate, hint }); // string, or null on cancel
 //   const v = await openDialog<T>({ title, render: (close) => <form>…<div className="dialog-foot">…</div></form> }); // close(value); Esc gives null
-// Built on <dialog>.showModal(): the rest of the page is inert while it is open, Esc cancels,
+// Built on <dialog>.showModal(): the rest of the page is inert while it is open, Esc or the × in the head cancels,
 // Enter confirms, Tab stays inside the dialog, and focus returns to the element that was focused when the dialog was asked for.
 // A danger confirm starts with focus on Cancel, so a reflex Enter never deletes anything.
 import type React from 'react';
 import { useEffect, useId, useRef, useState } from 'react';
-import { Button } from './Button';
-import { CircleAlert, type LucideIcon, Trash2 } from './icons';
+import { Button, IconButton } from './Button';
+import { CircleAlert, type LucideIcon, Trash2, X } from './icons';
 
 export interface ConfirmOptions { title: string; body?: React.ReactNode; confirmLabel?: string; cancelLabel?: string; danger?: boolean; icon?: LucideIcon }
 export interface PromptOptions {
@@ -65,7 +65,8 @@ function DialogView({ req, onDone }: { req: Request; onDone(): void }) {
     const d = ref.current!;
     d.showModal();
     // the input (prompt), the confirm button (confirm) or Cancel (danger confirm) starts with focus
-    (d.querySelector<HTMLElement>('[data-autofocus]') ?? d.querySelector<HTMLElement>(FOCUSABLE))?.focus();
+    // never the × itself: a dialog with no field starts on its first real control, as before the × was there
+    (d.querySelector<HTMLElement>('[data-autofocus]') ?? d.querySelector<HTMLElement>(`:is(${FOCUSABLE}):not(.dialog-x)`))?.focus();
   }, []);
 
   const finish = (result: unknown) => {
@@ -97,7 +98,13 @@ function DialogView({ req, onDone }: { req: Request; onDone(): void }) {
   };
   const danger = req.kind === 'confirm' && !!req.opts.danger;
   const Icon = req.opts.icon ?? (danger ? Trash2 : null);
-  const head = <h2 className="dialog-head" id={titleId}>{Icon && <Icon aria-hidden="true" />}<b>{req.opts.title}</b></h2>;
+  // the × sits beside the title, not in it: inside the h2 its label would join the dialog's name
+  const head = (
+    <div className="dialog-top">
+      <h2 className="dialog-head" id={titleId}>{Icon && <Icon aria-hidden="true" />}<b>{req.opts.title}</b></h2>
+      <IconButton icon={X} label="Close" kbd="Esc" size="sm" className="dialog-x" onClick={cancel} />
+    </div>
+  );
 
   return (
     <dialog ref={ref} className="dialog" aria-labelledby={titleId} onKeyDown={trap}

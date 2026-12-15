@@ -8,7 +8,10 @@ import { CircleAlert, CircleCheck, Download, RotateCw, X } from '../ui/icons';
 import { useStored } from '../util';
 import './update.css';
 
-interface UpdateState {
+/** Settings' "Check for updates" sends this with the server's answer: the card shows a newer release even if Later hid it. */
+export const UPDATE_CHECKED = 'gym:update-checked';
+
+export interface UpdateState {
   current: string;
   latest: { version: string; tag: string; notes: string; url: string } | null;
   install: { running: boolean; step: string; lines: string[]; done?: 'ok' | 'failed' | 'refused'; message?: string };
@@ -25,6 +28,12 @@ export function UpdateCard() {
     const t = setInterval(look, running ? 700 : 30 * 60 * 1000); // fast only while an install runs
     return () => clearInterval(t);
   }, [running]);
+
+  useEffect(() => {
+    const asked = (e: Event) => { setLater(''); setS((e as CustomEvent<UpdateState>).detail); };
+    addEventListener(UPDATE_CHECKED, asked);
+    return () => removeEventListener(UPDATE_CHECKED, asked);
+  }, [setLater]);
 
   const rel = s?.latest;
   if (!s || !rel || (later === rel.version && !running && !s.install.done)) return null;

@@ -32,6 +32,8 @@ con.commit()
 `;
 
 const home = () => fs.mkdtempSync(path.join(os.tmpdir(), 'lc-cookies-'));
+// macOS keeps the key in the login keychain, which a test must not touch: test/mac/smoke.mjs checks it on a CI Mac
+const LINUX_ONLY = process.platform === 'darwin' && 'macOS reads the keychain';
 
 function makeDb(h: string, browser: string, tag: string, rows: string[]) {
   const db = path.join(h, '.config', browser, 'Default', 'Cookies');
@@ -45,7 +47,7 @@ function run(h: string) {
   return { code: r.status, out: r.stdout, err: r.stderr.trim() };
 }
 
-test('lc-cookies: a browser with no keyring (v10, as in WSL) is read', () => {
+test('lc-cookies: a browser with no keyring (v10, as in WSL) is read', { skip: LINUX_ONLY }, () => {
   const h = home();
   makeDb(h, 'google-chrome', 'v10', [
     '.leetcode.com|LEETCODE_SESSION|sess-made-up',
@@ -57,7 +59,7 @@ test('lc-cookies: a browser with no keyring (v10, as in WSL) is read', () => {
   assert.deepEqual(JSON.parse(r.out), { LEETCODE_SESSION: 'sess-made-up', csrftoken: 'csrf-made-up' });
 });
 
-test('lc-cookies: Brave comes first, and a Brave with no LeetCode login falls through to Chrome', () => {
+test('lc-cookies: Brave comes first, and a Brave with no LeetCode login falls through to Chrome', { skip: LINUX_ONLY }, () => {
   const h = home();
   makeDb(h, 'BraveSoftware/Brave-Browser', 'v10', ['.example.com|a|b']);
   makeDb(h, 'google-chrome', 'v10', ['.leetcode.com|LEETCODE_SESSION|from-chrome', '.leetcode.com|csrftoken|c']);
@@ -66,7 +68,7 @@ test('lc-cookies: Brave comes first, and a Brave with no LeetCode login falls th
   assert.equal(JSON.parse(r.out).LEETCODE_SESSION, 'from-chrome');
 });
 
-test('lc-cookies: keyring cookies with no keyring, no browser, and signed out each say so in one word', () => {
+test('lc-cookies: keyring cookies with no keyring, no browser, and signed out each say so in one word', { skip: LINUX_ONLY }, () => {
   const k = home();
   makeDb(k, 'chromium', 'v11', ['.leetcode.com|LEETCODE_SESSION|s', '.leetcode.com|csrftoken|c']);
   assert.deepEqual([run(k).code, run(k).err, run(k).out], [1, 'keyring-locked', '']);

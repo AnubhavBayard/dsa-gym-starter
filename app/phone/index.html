@@ -9,6 +9,46 @@
   </head>
   <body>
     <div id="root"></div>
+    <!-- The launch splash, "Chalk draw" as on the laptop (client/index.html): static, so it is on screen before the app's
+         script is. src/phone.css draws it; the script below runs it. The parts (x, y, width, height in the mark's 32
+         units) are the mark's (MARK in src/Phone.tsx); --i is the order of drawing: the plates, then the bar. -->
+    <div class="ph-splash" aria-hidden="true">
+      <div class="ph-splash-art">
+        <div class="ph-splash-mark">
+          <span class="ph-sp-bar" style="--i: 4; --x: 4; --y: 14.5; --w: 24; --h: 3"><b><u></u><i></i></b></span>
+          <span class="ph-sp-out" style="--i: 0; --x: 5; --y: 10; --w: 4; --h: 12"><b><u></u><i></i></b></span>
+          <span class="ph-sp-in" style="--i: 1; --x: 10.5; --y: 6; --w: 4.5; --h: 20"><b><u></u><i></i></b></span>
+          <span class="ph-sp-in" style="--i: 2; --x: 17; --y: 6; --w: 4.5; --h: 20"><b><u></u><i></i></b></span>
+          <span class="ph-sp-out" style="--i: 3; --x: 23; --y: 10; --w: 4; --h: 12"><b><u></u><i></i></b></span>
+        </div>
+        <div class="ph-splash-word"><span style="--i: 0">D</span><span style="--i: 1">S</span><span style="--i: 2">A</span><span style="--i: 3"> </span><span style="--i: 4">G</span><span style="--i: 5">y</span><span style="--i: 6">m</span></div>
+        <div class="ph-splash-line"><i></i></div>
+      </div>
+    </div>
+    <script>
+      // Once per cold start: a new WebView has an empty sessionStorage, a reload does not (test/ui/cdp.js sets the same
+      // key to skip it). With reduced motion it stands drawn and still. The first tap ends it, and the page under it
+      // never gets that tap: the splash stays (invisible) until the tap is over.
+      (function () {
+        var el = document.querySelector('.ph-splash');
+        var KEY = 'gym.splash';
+        try {
+          if (sessionStorage.getItem(KEY)) return el.remove();
+          sessionStorage.setItem(KEY, '1');
+        } catch (e) {}
+        var still = matchMedia('(prefers-reduced-motion: reduce)').matches;
+        var left = false;
+        function leave() {
+          if (left) return;
+          left = true;
+          el.classList.add('is-leaving');
+          setTimeout(function () { el.remove(); }, 550);
+        }
+        el.classList.add(still ? 'is-still' : 'is-go');
+        el.addEventListener('pointerdown', leave);
+        setTimeout(leave, still ? 900 : 1900);
+      })();
+    </script>
     <script type="module" src="/src/main.tsx"></script>
   </body>
 </html>

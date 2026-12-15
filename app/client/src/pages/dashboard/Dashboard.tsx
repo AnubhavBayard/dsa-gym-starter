@@ -127,7 +127,7 @@ export function Dashboard({ dataVersion, current }: { dataVersion: number; curre
         <section className="hero panel" aria-label="First problem">
           <div>
             <b className="hero-title">Your first rep</b>
-            <div className="hero-meta"><Chip>{topicName(first.topic)}</Chip><Chip><Level n={first.level} show="word" /></Chip><Chip className="num">{plural(total, 'problem')} ready</Chip></div>
+            <div className="hero-meta">{first.origin ? <Chip>{first.origin.site}</Chip> : <><Chip>{topicName(first.topic)}</Chip><Chip><Level n={first.level} show="word" /></Chip></>}<Chip className="num">{plural(total, 'problem')} ready</Chip></div>
           </div>
           <span className="space" />
           <Button variant="primary" size="lg" icon={Play} data-action="start" onClick={() => open(first.id)}>{first.id === current ? 'Continue' : 'Start'}: {first.title}</Button>{/* Continue only for the open problem, the one in the timer chip */}

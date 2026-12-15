@@ -9,7 +9,7 @@ import {
 } from '../../ui/icons';
 import { useStored } from '../../util';
 import { savedGlyph } from './Graph';
-import { hasCode, hasProse, type TNode } from './tree';
+import { hasCode, hasProse, slug, type TNode } from './tree';
 
 export interface Edit {
   topic: string;
@@ -127,7 +127,7 @@ export function NoteView({ node, trail, onEdit, onAddChild, onAddBelow, onMove, 
               const pic = t.closest('[data-larger]') || t.matches('.md-img > img') ? im?.box.querySelector('img') : null;
               if (pic) void openDialog({ title: pic.alt && pic.alt !== 'image' ? pic.alt : 'Picture', render: (close) => <><img className="img-view" src={pic.src} alt={pic.alt} /><div className="buttons"><Button kbd="Esc" onClick={() => close(null)}>Close</Button></div></> });
             }}>
-            <Markdown text={body} onTask={(k, on) => onBody(setNoteTask(node.body, k, on), on ? 'ticked an item' : 'cleared an item')} />
+            <Markdown text={body} inlineColors onTask={(k, on) => onBody(setNoteTask(node.body, k, on), on ? 'ticked an item' : 'cleared an item')} />
           </div>
         ) : (node.depth > 0 || !node.children.length) && (
           <button type="button" className="note-blank" onClick={onEdit}><Pencil aria-hidden="true" />Empty · write here<kbd className="kbd">E</kbd></button>
@@ -189,8 +189,8 @@ function insert(t: HTMLTextAreaElement, before: string, after = '') {
   if (!sel && after) t.selectionStart = t.selectionEnd = t.selectionEnd - after.length; // caret between the marks
 }
 
-export function NoteEditor({ edit, trail, isTopic, onChange, onSave, onCancel, onReload, onResolve }: {
-  edit: Edit; trail: string[]; isTopic: boolean; onChange(patch: Partial<Edit>): void; onSave(): void; onCancel(): void; onReload(): void;
+export function NoteEditor({ edit, trail, isTopic, topics, onChange, onSave, onCancel, onReload, onResolve }: {
+  edit: Edit; trail: string[]; isTopic: boolean; topics: string[]; onChange(patch: Partial<Edit>): void; onSave(): void; onCancel(): void; onReload(): void;
   onResolve(pick: Pick): void;
 }) {
   const area = useRef<HTMLTextAreaElement>(null);
@@ -244,6 +244,11 @@ export function NoteEditor({ edit, trail, isTopic, onChange, onSave, onCancel, o
     e.stopPropagation();
   };
 
+  // a topic is its file: a new name renames it, and the line under the name says so before Save (both critics, 2026-12-14)
+  const name = isTopic ? slug(edit.title) : edit.topic;
+  const renaming = isTopic && !!name && name !== edit.topic;
+  const taken = renaming && topics.includes(name);
+  const file = renaming && !taken ? name : edit.topic;
   return (
     <section className="note note-edit panel" aria-label="Note editor" onKeyDown={keys}>
       <header className="note-head">
@@ -254,9 +259,12 @@ export function NoteEditor({ edit, trail, isTopic, onChange, onSave, onCancel, o
             <button type="button" className={edit.preview ? 'is-on' : ''} aria-pressed={edit.preview} onClick={() => onChange({ preview: true })}><Eye aria-hidden="true" />Preview</button>
           </div>
         </div>
-        <input className="field note-title-field" value={edit.title} aria-label={isTopic ? 'Topic (the file name)' : 'Branch title'} placeholder="Branch title" maxLength={200}
-          readOnly={isTopic} data-tip={isTopic ? 'The topic is the file name' : undefined} autoFocus={!isTopic && !edit.title}
+        <input className="field note-title-field" value={edit.title} aria-label={isTopic ? 'Topic (the file name)' : 'Branch title'} placeholder={isTopic ? 'Topic name' : 'Branch title'}
+          maxLength={isTopic ? 80 : 200} data-tip={isTopic ? 'The topic is the file name: spaces become dashes' : undefined} autoFocus={!isTopic && !edit.title}
           onChange={(e) => onChange({ title: e.target.value })} />
+        {renaming && (taken
+          ? <span className="field-error note-rename" role="alert">notes/{name}.md already exists.</span>
+          : <span className="field-hint note-rename">Renames <code>notes/{edit.topic}.md</code> to <code>notes/{name}.md</code>, with its branches</span>)}
       </header>
       {edit.conflict && !edit.theirs && (
         <BlockError title="Changed on disk, not saved" detail="Your text stays here."
@@ -304,7 +312,7 @@ export function NoteEditor({ edit, trail, isTopic, onChange, onSave, onCancel, o
         {dirty && <span className="dirty"><i className="dot dot-dirty" aria-hidden="true" />Unsaved</span>}
       </div>
       {edit.preview ? (
-        <div className="note-body note-preview">{edit.body.trim() ? <Markdown text={edit.body} /> : <span className="chip chip-empty">Nothing yet</span>}</div>
+        <div className="note-body note-preview">{edit.body.trim() ? <Markdown text={edit.body} inlineColors /> : <span className="chip chip-empty">Nothing yet</span>}</div>
       ) : (
         <div className="md-source">
           <div className="md-gutter num" ref={gutter} aria-hidden="true">{lines.map((_, i) => <span key={i}>{i + 1}</span>)}</div>
@@ -344,7 +352,7 @@ export function NoteEditor({ edit, trail, isTopic, onChange, onSave, onCancel, o
         </div>
       )}
       <footer className="note-foot">
-        <code className="path" data-tip={`gym/notes/${edit.topic}.md`}>notes/{edit.topic}.md</code>
+        <code className="path" data-tip={`gym/notes/${file}.md`}>notes/{file}.md</code>
         <span className="space" />
         <Button size="sm" variant="ghost" kbd="Esc" onClick={onCancel}>Cancel</Button>
         <Button size="sm" variant="primary" kbd="Ctrl+Enter" busy={edit.saving} disabled={!!edit.theirs} onClick={onSave}>Save</Button>

@@ -41,6 +41,7 @@ public class AlarmActivity extends Activity {
         ((TextView) findViewById(R.id.alarm_name)).setText(x.optString("name"));
         ((TextView) findViewById(R.id.alarm_when)).setText(
             "Starts " + Contests.hhmm(start) + " · in " + Contests.span(start - System.currentTimeMillis()));
+        ((TextView) findViewById(R.id.alarm_snooze)).setText("Snooze " + Contests.snoozeFor(this) / Contests.MIN + " min");
         findViewById(R.id.alarm_snooze).setOnClickListener((v) -> {
             Contests.snooze(this, x);
             AlarmReceiver.stop(this, x);
@@ -48,8 +49,8 @@ public class AlarmActivity extends Activity {
         findViewById(R.id.alarm_stop).setOnClickListener((v) -> AlarmReceiver.stop(this, x));
         ContextCompat.registerReceiver(this, close, new IntentFilter(AlarmReceiver.CLOSE), ContextCompat.RECEIVER_NOT_EXPORTED);
         listening = true;
-        // the notification goes quiet by itself after RING_FOR; so does this screen
-        getWindow().getDecorView().postDelayed(this::finish, AlarmReceiver.RING_FOR);
+        // the notification goes quiet by itself after the chosen time (Contests.ringFor); so does this screen
+        getWindow().getDecorView().postDelayed(this::finish, Contests.ringFor(this));
     }
 
     @Override

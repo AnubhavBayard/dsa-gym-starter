@@ -5,9 +5,11 @@
 //   npm run release -- --minor|--major  bump that part instead of the patch
 //   npm run release -- --build          dry run that also builds and tests the app and builds and checks the APK
 //   npm run release -- --publish        bump, build, test, APK, copy into the share folder, commit, tag, push, gh release
+//                                       (the iPhone's .ipa is built on GitHub's Mac first: main must be pushed)
 //
 // Options: --share <dir> (the public repo's local clone, default ../../dsa-gym-share), --gym <dir> (where config.json
-// names the handles to look for; default $GYM_DIR, else ../gym), --target <dir> (dry run: copy here, not a temp folder).
+// names the handles to look for; default $GYM_DIR, else ../gym), --target <dir> (dry run: copy here, not a temp folder),
+// --notes <file> (the release notes; default: the commit subjects since the last release).
 // The leak check reads what to look for at run time (git config, the gym) and never writes it anywhere.
 import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
@@ -25,11 +27,12 @@ const opt = (f) => (args.includes(f) ? args[args.indexOf(f) + 1] : undefined);
 export const KEEP_OUT = [
   'SPEC.md', 'CLAUDE.md', 'README.md', // his build spec and dev notes; the share has its own README one level up
   '.claude/', 'docs/', 'test/ui/', 'test/coach-eval/', // they name him or hold his data
+  '.github/', 'test/mac/', // the macOS check runs in the private repo; the public repo's root is one level up
   'test/fixtures/appendix-d1.cpp', 'test/fixtures/appendix-d2.cpp', // his programs; the share ships uninit-1/2.cpp
   'node_modules/', 'dist/', 'phone/node_modules/', 'phone/dist/',
   'phone/android/app/build/', 'phone/android/build/', 'phone/android/.gradle/', 'phone/android/app/src/main/assets/public/',
 ];
-export const KEEP_OUT_NAMES = [/^local\.properties$/, /^google-services\.json$/, /^\.env(\..*)?$/, /\.(jks|keystore|apk|aab)$/];
+export const KEEP_OUT_NAMES = [/^local\.properties$/, /^google-services\.json$/, /^\.env(\..*)?$/, /\.(jks|keystore|apk|aab|ipa|mobileprovision|p12)$/];
 /** Files the public repo keeps as its own (a blank learnings.md, fixtures with no data of his, the tests that read them). */
 export const SHARE_OWN = [
   '.gitignore', 'templates/gym/learnings.md', 'test/fixtures/learnings-sample.md', 'test/fixtures/uninit-1.cpp', 'test/fixtures/uninit-2.cpp',
@@ -56,8 +59,8 @@ export function versionCode(v) {
   return a * 10000 + b * 100 + c;
 }
 
-/** Writes the version into package.json, package-lock.json and the phone's build.gradle under `dir`. */
-function setVersion(dir, v) {
+/** Writes the version into package.json, package-lock.json, the phone's build.gradle and its Xcode project under `dir`. */
+export function setVersion(dir, v) {
   const json = (f, edit) => { const p = path.join(dir, f); const j = JSON.parse(fs.readFileSync(p, 'utf8')); edit(j); fs.writeFileSync(p, JSON.stringify(j, null, 2) + '\n'); };
   json('package.json', (j) => { j.version = v; });
   json('package-lock.json', (j) => { j.version = v; if (j.packages?.['']) j.packages[''].version = v; });
@@ -66,6 +69,11 @@ function setVersion(dir, v) {
   const out = text.replace(/versionCode \d+/, `versionCode ${versionCode(v)}`).replace(/versionName "[^"]*"/, `versionName "${v}"`);
   if (out === text) throw new Error('build.gradle: versionCode/versionName not found');
   fs.writeFileSync(g, out);
+  const x = path.join(dir, 'phone/ios/App/App.xcodeproj/project.pbxproj');
+  const proj = fs.readFileSync(x, 'utf8');
+  const set = proj.replace(/MARKETING_VERSION = [^;]+;/g, `MARKETING_VERSION = ${v};`).replace(/CURRENT_PROJECT_VERSION = [^;]+;/g, `CURRENT_PROJECT_VERSION = ${versionCode(v)};`);
+  if (set === proj) throw new Error('project.pbxproj: MARKETING_VERSION/CURRENT_PROJECT_VERSION not found');
+  fs.writeFileSync(x, set);
 }
 
 // ---- leak check ---------------------------------------------------------------
@@ -185,6 +193,28 @@ function buildAll() {
   return apk;
 }
 
+/** The iPhone app as `version`, unsigned (whoever installs it signs it): only a Mac can build it, so .github/workflows/ios.yml
+ *  does, from the pushed main. Run before anything is bumped, so a failure here leaves nothing behind. */
+async function buildIpa(version) {
+  const repo = /github\.com[/:]([\w.-]+\/[\w.-]+?)(\.git)?$/.exec(sh('git', ['remote', 'get-url', 'origin']))?.[1];
+  const head = sh('git', ['rev-parse', 'HEAD']);
+  if (sh('gh', ['api', `repos/${repo}/commits/main`, '--jq', '.sha']) !== head) throw new Error('push main first: GitHub builds the iPhone app from it');
+  const since = new Date(Date.now() - 60000).toISOString(); // a minute of slack between the two clocks
+  sh('gh', ['workflow', 'run', 'ios.yml', '--repo', repo, '--ref', 'main', '-f', `version=${version}`]);
+  console.log(`building the iPhone app ${version} on GitHub…`);
+  const runs = () => JSON.parse(sh('gh', ['api', `repos/${repo}/actions/workflows/ios.yml/runs?event=workflow_dispatch&head_sha=${head}&created=%3E${since}`])).workflow_runs;
+  for (let i = 0; i < 120; i++) { // 30 minutes
+    await new Promise((r) => setTimeout(r, 15000));
+    const run = quiet(runs, [])[0];
+    if (run?.status !== 'completed') continue;
+    if (run.conclusion !== 'success') throw new Error(`the iPhone build failed: ${run.html_url}`);
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'dsa-gym-ipa-'));
+    sh('gh', ['run', 'download', String(run.id), '--repo', repo, '--name', 'ipa', '--dir', dir]);
+    return path.join(dir, `dsa-gym-${version}.ipa`);
+  }
+  throw new Error('the iPhone build did not finish in 30 minutes');
+}
+
 // ---- main -------------------------------------------------------------------------
 
 async function main() {
@@ -201,7 +231,7 @@ async function main() {
   if (!found.some((s) => s.label === 'git email')) throw new Error('git config user.email is empty: the leak check needs it');
   if (!found.some((s) => s.label.startsWith('handle'))) console.warn(`warning: no platform handles found in ${gymDir}/config.json`);
   const allow = [slug, `${slug}.git`];
-  const notes = releaseNotes(share) || '- Small fixes';
+  const notes = (opt('--notes') ? fs.readFileSync(path.resolve(opt('--notes')), 'utf8').trim() : releaseNotes(share)) || '- Small fixes';
   const noteLeaks = leaksIn(notes, found, allow);
 
   if (!publish) {
@@ -228,6 +258,8 @@ async function main() {
   if (dirty(share)) throw new Error('the share folder has uncommitted changes');
   if (noteLeaks.length) throw new Error(`the release notes hold personal strings (${noteLeaks.map((h) => h.label).join(', ')}): reword those commit subjects or pass none`);
   const tag = `v${version}`;
+  const ipa = await buildIpa(version);
+  if (!fs.existsSync(ipa)) throw new Error(`no ${path.basename(ipa)} in GitHub's build`);
   setVersion(APP, version);
   const built = buildAll();
   const published = ['README.md', ...copyApp(share, share, { prune: true }).map((f) => `app/${f}`)];
@@ -247,7 +279,7 @@ async function main() {
   sh('git', ['push', 'origin', 'HEAD', tag], share, { stdio: 'inherit' });
   const apk = path.join(os.tmpdir(), `dsa-gym-${version}.apk`);
   fs.copyFileSync(built, apk);
-  sh('gh', ['release', 'create', tag, apk, '--repo', slug, '--title', `DSA Gym ${version}`, '--notes', notes], share, { stdio: 'inherit' });
+  sh('gh', ['release', 'create', tag, apk, ipa, '--repo', slug, '--title', `DSA Gym ${version}`, '--notes', notes], share, { stdio: 'inherit' });
   console.log(`published ${tag}`);
 }
 

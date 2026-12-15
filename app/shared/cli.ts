@@ -58,7 +58,10 @@ function hookInput(): Record<string, unknown> {
   }
 }
 
-function contextLines(): string[] {
+/** The hook's own word on where this conversation is kept. */
+const transcriptOf = (input: Record<string, unknown>) => (typeof input.transcript_path === 'string' ? { transcript: input.transcript_path } : {});
+
+function contextLines(input: Record<string, unknown> = {}): string[] {
   const state = loadState();
   const coach = loadCoachState();
   const lines: string[] = [];
@@ -66,7 +69,9 @@ function contextLines(): string[] {
     lines.push('[gym] No problem is open in the app.');
   } else {
     const meta = loadMeta(state.currentProblem);
-    lines.push(`[gym] On screen: ${meta.id} "${meta.title}" (${meta.topics[0]}, level ${meta.level}). Statement: problems/${meta.id}/problem.md`);
+    lines.push(meta.origin
+      ? `[gym] On screen: ${meta.id} "${meta.title}", a problem he brought from ${meta.origin.site} (${meta.origin.url}). The gym has that page's sample tests only (problems/${meta.id}/tests) and no statement: ask him for the statement if you need it. A pass here is not a verdict and is not scored: he submits on the site.`
+      : `[gym] On screen: ${meta.id} "${meta.title}" (${meta.topics[0]}, level ${meta.level}). Statement: problems/${meta.id}/problem.md`);
     const lcWhy = meta.checker === 'leetcode' ? unsupported(meta) : null;
     if (meta.source) {
       lines.push(`[gym] LeetCode ${meta.source.num}: his code is a LeetCode class Solution; Submit sends it to LeetCode. ` + (lcWhy
@@ -112,6 +117,8 @@ function contextLines(): string[] {
     seenSubmission: last ? last.n : coach.seenSubmission,
     seenRunTs: state.lastRun?.ts ?? coach.seenRunTs,
     seenProblem: state.currentProblem,
+    ...(coach.transcript ? { transcript: coach.transcript } : {}),
+    ...transcriptOf(input),
   });
   return lines.slice(0, 10);
 }
@@ -144,18 +151,19 @@ const visual = () => {
 const commands: Record<string, (argv: string[]) => Promise<void> | void> = {
   context() {
     // Hook output. On any error: print nothing, exit 0.
+    const input = hookInput();
     try {
-      process.stdout.write(contextLines().join('\n') + '\n');
+      process.stdout.write(contextLines(input).join('\n') + '\n');
     } catch {
       try {
-        saveCoachState({ ...loadCoachState(), busy: true, ts: isoLocal() });
+        saveCoachState({ ...loadCoachState(), busy: true, ts: isoLocal(), ...transcriptOf(input) });
       } catch {
         /* never break a prompt */
       }
     }
     try {
       // his message, for the day's chat log (shared/chats.ts)
-      const { prompt } = hookInput();
+      const { prompt } = input;
       if (typeof prompt === 'string') logQuestion(prompt, loadState().currentProblem ?? null);
     } catch {
       /* the log must never break a prompt either */
@@ -163,14 +171,14 @@ const commands: Record<string, (argv: string[]) => Promise<void> | void> = {
   },
 
   'coach-idle'() {
+    const input = hookInput();
     try {
-      saveCoachState({ ...loadCoachState(), busy: false, ts: isoLocal() });
+      saveCoachState({ ...loadCoachState(), busy: false, ts: isoLocal(), ...transcriptOf(input) });
     } catch {
       /* a hook must not fail */
     }
     try {
       // The Stop hook carries the turn's last message; SessionStart runs this command too, with none.
-      const input = hookInput();
       if (input.hook_event_name === 'Stop' && typeof input.last_assistant_message === 'string') logAnswer(input.last_assistant_message);
     } catch {
       /* nor may the log fail it */

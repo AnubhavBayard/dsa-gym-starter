@@ -5,17 +5,32 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { lcMatch, splitAnswer } from './leetcode';
-import { loadConfig, listTests, loadMeta, Verdict, Meta, TestCase } from './store';
+import { APP_DIR, loadConfig, listTests, loadMeta, Verdict, Meta, TestCase } from './store';
 
 // All language settings live here so another language can be added without a redesign.
 export const LANG = {
   id: 'cpp',
   source: 'main.cpp',
-  compiler: () => loadConfig().paths.gpp || 'g++',
+  compiler: () => loadConfig().paths.gpp || defaultCompiler(),
+  // macOS: Homebrew's GCC cannot always link the sanitizers (g++-13 and 14 fail there); Apple's clang always can
+  sanitizeCompiler: () => (process.platform === 'darwin' ? '/usr/bin/clang++' : LANG.compiler()),
   release: ['-std=c++17', '-O2', '-Wall', '-Wextra', '-Wshadow'],
   sanitize: ['-std=c++17', '-O1', '-g', '-fsanitize=address,undefined', '-fno-omit-frame-pointer'],
   pchHeader: 'bits/stdc++.h',
 };
+
+let brewGcc: string | null | undefined;
+/** macOS: the newest Homebrew GCC (g++-15, ...), or null. Apple's own g++ is clang, and its cin stays slow even with
+ *  sync_with_stdio(false): 500 ms against GCC's 36 ms on the same 3 MB input (GitHub's macos-15 runner, 2026-12-14). */
+export function homebrewGcc(): string | null {
+  if (brewGcc === undefined) {
+    const found = ['/opt/homebrew/bin', '/usr/local/bin'].flatMap((d) => (fs.existsSync(d) ? fs.readdirSync(d).filter((f) => /^g\+\+-\d+$/.test(f)).map((f) => path.join(d, f)) : []));
+    const major = (f: string) => Number(f.slice(f.lastIndexOf('-') + 1));
+    brewGcc = found.sort((a, b) => major(b) - major(a))[0] ?? null;
+  }
+  return brewGcc;
+}
+const defaultCompiler = () => (process.platform === 'darwin' && homebrewGcc()) || 'g++';
 
 const CACHE = path.join(process.env.XDG_CACHE_HOME || path.join(os.homedir(), '.cache'), 'dsa-gym');
 const ENV = { ...process.env, LC_ALL: 'C', LANG: 'C' }; // plain ASCII quotes in compiler messages
@@ -39,16 +54,19 @@ export interface CompileResult {
 
 const sha = (s: string) => crypto.createHash('sha256').update(s).digest('hex').slice(0, 24);
 
-let compilerId: string | null = null;
-function compilerVersion(): string {
-  if (compilerId === null) {
-    compilerId = execFileSync(LANG.compiler(), ['--version'], { encoding: 'utf8' }).split('\n')[0];
-  }
-  return compilerId;
+const versions = new Map<string, string>();
+function compilerVersion(cxx = LANG.compiler()): string {
+  if (!versions.has(cxx)) versions.set(cxx, execFileSync(cxx, ['--version'], { encoding: 'utf8' }).split('\n')[0]);
+  return versions.get(cxx)!;
 }
+
+/** clang has no bits/stdc++.h (it comes with GCC's library), and on macOS g++ is clang: the judge brings one. */
+const isClang = (cxx: string) => /clang/i.test(compilerVersion(cxx));
+const CLANG_INCLUDE = path.join(APP_DIR, 'shared', 'include');
 
 /** Precompile bits/stdc++.h once with the exact release flags; returns the include dir, or null. */
 function pchDir(): string | null {
+  if (isClang(LANG.compiler())) return null; // clang reads a .gch only for -include, never beside an #include as GCC does
   const dir = path.join(CACHE, 'pch-' + sha(compilerVersion() + LANG.release.join(' ')));
   const gch = path.join(dir, LANG.pchHeader + '.gch');
   if (fs.existsSync(gch)) return dir;
@@ -93,27 +111,42 @@ function parseDiagnostics(stderr: string): Diagnostic[] {
 export function compile(code: string, mode: 'release' | 'sanitize' = 'release'): CompileResult {
   const t0 = Date.now();
   const flags = LANG[mode];
-  const dir = path.join(CACHE, 'bin', sha([compilerVersion(), mode, flags.join(' '), code].join('\0')));
+  const cxx = mode === 'sanitize' ? LANG.sanitizeCompiler() : LANG.compiler();
+  const dir = path.join(CACHE, 'bin', sha([compilerVersion(cxx), mode, flags.join(' '), code].join('\0')));
   const bin = path.join(dir, 'main');
   const resultFile = path.join(dir, 'result.json');
   if (fs.existsSync(resultFile)) {
     const saved = JSON.parse(fs.readFileSync(resultFile, 'utf8'));
     return { ...saved, bin, cached: true, ms: Date.now() - t0 };
   }
-  fs.mkdirSync(dir, { recursive: true });
-  fs.writeFileSync(path.join(dir, LANG.source), code);
+  // built in a folder of its own, then moved into place whole: two windows or test files may compile the same code at
+  // once, and one must never run a binary while the other rewrites it
+  const work = `${dir}.${process.pid}.tmp`;
+  fs.mkdirSync(work, { recursive: true });
+  fs.writeFileSync(path.join(work, LANG.source), code);
   const args = [...flags];
+  if (isClang(cxx)) args.push('-I', CLANG_INCLUDE);
   if (mode === 'release') {
     const pch = pchDir();
     if (pch) args.push('-I', pch);
   } else {
-    args.push(`-ffile-prefix-map=${dir}=.`);
+    args.push(`-ffile-prefix-map=${work}=.`);
   }
   args.push(LANG.source, '-o', 'main');
-  const r = spawnSync(LANG.compiler(), args, { cwd: dir, encoding: 'utf8', env: ENV, timeout: 60000 });
+  const r = spawnSync(cxx, args, { cwd: work, encoding: 'utf8', env: ENV, timeout: 60000 });
   const stderr = r.stderr || String(r.error || '');
   const saved = { ok: r.status === 0, diagnostics: parseDiagnostics(stderr), stderr };
-  fs.writeFileSync(resultFile, JSON.stringify(saved));
+  fs.writeFileSync(path.join(work, 'result.json'), JSON.stringify(saved));
+  try {
+    fs.renameSync(work, dir);
+  } catch {
+    // the same code is in place already (compiled at the same time), or an older version left a half-built folder
+    if (fs.existsSync(resultFile)) fs.rmSync(work, { recursive: true, force: true });
+    else {
+      fs.rmSync(dir, { recursive: true, force: true });
+      fs.renameSync(work, dir);
+    }
+  }
   return { ...saved, bin, cached: false, ms: Date.now() - t0 };
 }
 
@@ -144,19 +177,25 @@ function haveBwrap(): boolean {
 }
 
 /** Run a binary in a fresh temp dir with stdin from `input`, under time, memory and output limits. */
-export function runBinary(bin: string, input: string | Buffer, limits: Limits): Promise<RunResult> {
+export function runBinary(bin: string, input: string | Buffer, limits: Limits, env?: NodeJS.ProcessEnv): Promise<RunResult> {
   const work = fs.mkdtempSync(path.join(os.tmpdir(), 'gym-run-'));
   const cmd: string[] = [];
   if (haveBwrap()) {
     // No network, read-only filesystem except the temp dir.
     cmd.push('bwrap', '--ro-bind', '/', '/', '--bind', work, work, '--chdir', work, '--unshare-net', '--die-with-parent', '--');
+  } else if (process.platform === 'darwin') {
+    // macOS: the same rules through Seatbelt (sandbox-exec). Its paths are real ones: /var is a link to /private/var.
+    const writable = `(subpath ${JSON.stringify(fs.realpathSync(work))}) (literal "/dev/null")`;
+    cmd.push('/usr/bin/sandbox-exec', '-p', `(version 1)(allow default)(deny network*)(deny file-write* (require-not (require-any ${writable})))`);
   }
-  if (limits.memoryLimitMb) cmd.push('prlimit', `--as=${limits.memoryLimitMb * 1024 * 1024}`, '--');
+  // shortcut: macOS has no prlimit and does not enforce an address-space limit, so a Mac judges without the memory
+  // limit; upgrade to a peak-memory check (wait4's ru_maxrss) if memory limits matter on a Mac
+  if (limits.memoryLimitMb && process.platform !== 'darwin') cmd.push('prlimit', `--as=${limits.memoryLimitMb * 1024 * 1024}`, '--');
   cmd.push(bin);
 
   return new Promise((resolve) => {
     const t0 = process.hrtime.bigint();
-    const child = spawn(cmd[0], cmd.slice(1), { cwd: work, detached: true, stdio: ['pipe', 'pipe', 'pipe'] });
+    const child = spawn(cmd[0], cmd.slice(1), { cwd: work, detached: true, stdio: ['pipe', 'pipe', 'pipe'], env });
     const out: Buffer[] = [];
     const err: Buffer[] = [];
     let outBytes = 0;
@@ -285,13 +324,35 @@ export async function runOneTest(bin: string, input: string, expected: string | 
   return { ...base, status: 'pass' };
 }
 
+/** macOS: turn raw frames of the judged program, "#0 0x… (/…/main:arm64+0x100000b8c)", into "#0 0x… in main main.cpp:9". */
+function symbolizeMac(bin: string, stderr: string): string {
+  const frame = /\(\S*\/main(?::\w+)?\+(0x[0-9a-f]+)\)/;
+  const lines = stderr.split('\n');
+  // an offset from the start of the program or from address 0: an executable's code starts at 0x100000000
+  const addrs = lines.map((l) => frame.exec(l)?.[1]).filter((o): o is string => !!o).map((o) => '0x' + (BigInt(o) < 0x100000000n ? BigInt(o) + 0x100000000n : BigInt(o)).toString(16));
+  if (!addrs.length) return stderr;
+  const dwarf = `${bin}.dSYM/Contents/Resources/DWARF/main`; // clang writes it when it compiles and links with -g
+  const out = spawnSync('atos', ['-o', fs.existsSync(dwarf) ? dwarf : bin, ...addrs], { encoding: 'utf8', timeout: 10000 }).stdout?.split('\n') ?? [];
+  let i = 0;
+  return lines
+    .map((l) => {
+      if (!frame.test(l)) return l;
+      const m = /^(.+?) \(in .*\((main\.cpp:\d+)\)/.exec(out[i++] ?? ''); // "main (in main) (main.cpp:9)"
+      return m ? l.replace(frame, `in ${m[1]} ${m[2]}`) : l;
+    })
+    .join('\n');
+}
+
 /** Re-run a crashing test on a sanitizer build and return the first report (it names the line). */
 export async function sanitizerReport(code: string, input: string): Promise<string | undefined> {
   const c = compile(code, 'sanitize');
   if (!c.ok) return undefined;
   // No address-space limit here: ASan cannot start under one.
-  const r = await runBinary(c.bin, input, { timeLimitMs: 10000, memoryLimitMb: null, outputLimitBytes: 1024 * 1024 });
-  const lines = r.stderr.split('\n');
+  // macOS: ASan finds lines through atos attached to the crashed program, which needs debugging rights (a password
+  // prompt, or nothing on CI): it prints raw frames instead, and they are looked up in the build's debug symbols here
+  const mac = process.platform === 'darwin';
+  const r = await runBinary(c.bin, input, { timeLimitMs: 10000, memoryLimitMb: null, outputLimitBytes: 1024 * 1024 }, mac ? { ...process.env, ASAN_OPTIONS: 'symbolize=0' } : undefined);
+  const lines = (mac ? symbolizeMac(c.bin, r.stderr) : r.stderr).split('\n');
   const start = lines.findIndex((l) => /runtime error:|ERROR: AddressSanitizer|ERROR: LeakSanitizer/.test(l));
   if (start < 0) return undefined;
   const keep: string[] = [lines[start].replace(/^=+\d+=+/, '').trim()];

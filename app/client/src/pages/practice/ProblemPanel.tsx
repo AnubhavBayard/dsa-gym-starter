@@ -12,7 +12,8 @@ export interface SubmissionRow {
 }
 export interface Problem {
   meta: { id: string; title: string; topics: string[]; level: number; timeLimitMs: number; memoryLimitMb: number; why: string; targets?: string[];
-    source?: { num: string; difficulty: string; url: string; fn?: { params: { name: string }[] } } };
+    source?: { num: string; difficulty: string; url: string; fn?: { params: { name: string }[] } };
+    origin?: { site: string; url: string; group: string } };
   statement: string; samples: Sample[]; code: string; openedAt: string | null; solved: boolean; solutionViewed: boolean;
   hasApproach: boolean; hintLevel: number;
   submissions: SubmissionRow[];
@@ -111,7 +112,7 @@ function Submissions({ p, onRestore }: { p: Problem; onRestore(code: string): vo
         <div key={s.n} className={`sub ${open?.n === s.n ? 'is-open' : ''}`}>
           <button type="button" className="sub-row" aria-expanded={open?.n === s.n} onClick={() => show(s.n)}>
             <span className="sub-n num">#{s.n}</span>
-            <Verdict v={s.verdict} />
+            <Verdict v={s.verdict}>{p.meta.origin && s.verdict === 'AC' ? 'Samples pass' : undefined}</Verdict>
             <span className="sub-pass num" data-tip="Tests passed">{s.passed}/{s.total}</span>
             <span className="space" />
             <span className="t-when num">{dayTime(s.ts)}</span>
@@ -252,7 +253,8 @@ export function ProblemPanel({ p, tab, onTab, cost, hidden, onHide, onRestore, o
       <Tabs label="Problem" value={tab} onChange={onTab} items={[
         { id: 'statement', label: 'Statement' },
         { id: 'submissions', label: <>Submissions<span className="count num">{p.submissions.length}</span></> },
-        { id: 'approach', label: 'Approach', tip: 'Approach and solution' },
+        // a problem from another site has neither: its statement and editorial are on that site
+        ...(p.meta.origin ? [] : [{ id: 'approach' as const, label: 'Approach', tip: 'Approach and solution' }]),
       ]} />
       <IconButton icon={PanelLeftClose} label="Hide the problem" className="problem-hide" data-action="problem-hide" onClick={onHide} />
       <div className="problem-body">

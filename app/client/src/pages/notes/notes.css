@@ -170,3 +170,7 @@ h2.ol-row { font-size: var(--fs-object); margin-top: 6px; }
 .ghost .graph-canvas { position: relative; }
 .notes-empty .empty-state { padding: 0; }
 .new-topic { display: grid; gap: 14px; }
+
+/* a topic's new name: the line under the name field (2026-12-14) */
+.note-rename { margin: 6px 2px 0; }
+.note-rename code { font-family: var(--mono); }

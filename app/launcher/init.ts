@@ -5,7 +5,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { buildProblem } from '../shared/problems';
-import { APP_DIR, DEFAULT_CONFIG, GYM_DIR, P, listProblems, writeJson } from '../shared/store';
+import { APP_DIR, DEFAULT_CONFIG, GYM_DIR, NEW_GYM_AGENT, P, listProblems, writeJson } from '../shared/store';
 
 export function initGym(): string[] {
   const src = path.join(APP_DIR, 'templates', 'gym');
@@ -23,7 +23,7 @@ export function initGym(): string[] {
   };
   walk('.');
   if (!fs.existsSync(P.config())) {
-    writeJson(P.config(), DEFAULT_CONFIG);
+    writeJson(P.config(), { ...DEFAULT_CONFIG, agent: NEW_GYM_AGENT });
     added.push('config.json');
   }
   for (const d of ['problems', 'workspace', 'notes', 'data/submissions']) fs.mkdirSync(path.join(GYM_DIR, d), { recursive: true });

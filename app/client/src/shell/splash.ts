@@ -2,12 +2,13 @@
 // name comes up, a thin line fills as the app's four parts come in, and the ground fades to the app. The markup is static
 // in index.html, so it is on screen before this script is; shell.css draws it and times it from `.is-go`.
 // It starts when this module is first imported. Once per window: a reload or an update restart goes straight to the app
-// (the page is as it was before there was a splash), and with reduced motion there is none.
+// (the page is as it was before there was a splash), and with reduced motion or the Settings switch there is none.
 const SHOWN = 'gym.splash'; // sessionStorage: this window has shown it
 const SETTLE = 250; // ms from the app's first full frame to the drawing: the editor and the terminal mount in that time
 
 const el = document.querySelector<HTMLElement>('.splash');
-const on = !!el && !sessionStorage.getItem(SHOWN) && !matchMedia('(prefers-reduced-motion: reduce)').matches;
+export const SPLASH_OFF = 'gym.splashOff'; // localStorage, the Settings switch "Skip the launch animation" (useStored: JSON true)
+const on = !!el && !sessionStorage.getItem(SHOWN) && localStorage.getItem(SPLASH_OFF) !== 'true' && !matchMedia('(prefers-reduced-motion: reduce)').matches;
 
 let loaded = 2; // the parts that are in: 1 the page, 2 this script, 3 his data, 4 the app drawn
 let due = 0; // the steps the drawing has come to

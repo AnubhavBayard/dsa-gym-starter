@@ -10,7 +10,7 @@ import path from 'node:path';
 import type { WebSocket } from 'ws';
 import type { IPty } from 'node-pty';
 import { APP_DIR, loadConfig } from '../shared/store';
-import { coachEnv, resizePty } from './coach';
+import { coachEnv, nodePty, resizePty } from './coach';
 
 export const MAX_TABS = 3; // plus the coach: four, as in HQ
 const REPLAY_MAX = 200 * 1024;
@@ -50,8 +50,7 @@ function hasChat(sessionId: string): boolean {
 }
 
 export function startTabs(opts: { broadcast(msg: object): void; handover: Handover }) {
-  // eslint-disable-next-line @typescript-eslint/no-require-imports
-  const pty: typeof import('node-pty') = require('node-pty'); // throws if the native module is missing
+  const pty = nodePty(); // throws if the native module is missing
   const tabs = new Map<string, Tab>();
   let seq = 0;
 

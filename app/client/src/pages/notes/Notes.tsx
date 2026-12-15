@@ -300,6 +300,30 @@ export function Notes({ dataVersion }: { dataVersion: number }) {
       path = [...parent.path, Math.min(e.id === null ? e.index : list.length, list.length)];
       doc = editDoc(doc0, path, (l, i) => l.splice(i, 0, { title, body: e.body, children: [] }));
     }
+    // a topic is its file: a new name renames notes/<topic>.md, branches and all, as one step for Ctrl+Z (his ask,
+    // 2026-12-14: "unable to change the heading which should be bit manipulation")
+    const name = target?.depth === 0 ? slug(title) : e.topic;
+    if (name !== e.topic) {
+      if (!TOPIC.test(name)) return toast({ tone: 'error', message: 'Use letters or digits.' });
+      if (files?.some((x) => x.topic === name)) return toast({ tone: 'error', message: `notes/${name}.md already exists.` });
+      if ((f?.version ?? null) !== e.base) return patch({ conflict: true }); // changed on disk since it was opened: Reload file first
+      patch({ saving: true });
+      let now: NoteFile[] | null;
+      try {
+        now = await commit(`renamed ${e.topic} to ${name}`, e.topic, [[name, doc], [e.topic, null]]);
+      } catch (err: any) {
+        patch({ saving: false });
+        return toast({ tone: 'error', message: <>Could not rename: {err.message}</> });
+      }
+      // the new name is open where the old one was; the old ids stay, so Ctrl+Z brings the topic back as it was
+      setOpenIds((prev) => prev && [...prev, ...prev.filter((id) => id === e.topic || id.startsWith(`${e.topic}/`)).map((id) => name + id.slice(e.topic.length))]);
+      setSel(name);
+      setEdit(null);
+      const mine = now && undos.current[undos.current.length - 1]; // as after a move: the toast offers Undo (craft critic, 2026-12-14)
+      const close = toast({ tone: 'ok', message: <>Renamed <b>{e.topic}</b> to <b>{name}</b></>, action: mine ? { label: 'Undo', run: () => void undo(mine) } : undefined });
+      if (mine) mine.close = close;
+      return;
+    }
     patch({ saving: true });
     try {
       await put(e.topic, doc, e.base);
@@ -533,7 +557,7 @@ export function Notes({ dataVersion }: { dataVersion: number }) {
   }
 
   const panel = edit ? (
-    <NoteEditor edit={edit} trail={trail} isTopic={node?.depth === 0}
+    <NoteEditor edit={edit} trail={trail} isTopic={node?.depth === 0} topics={(files ?? []).map((f) => f.topic)}
       onChange={patch} onSave={() => void save()} onCancel={() => void cancel()} onReload={() => void reload()} onResolve={resolve} />
   ) : node ? (
     <NoteView node={node} trail={trail} onEdit={() => startEdit(node)} onAddChild={() => addChild(node)} onAddBelow={() => addBelow(node)}

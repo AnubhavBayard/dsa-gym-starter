@@ -18,6 +18,9 @@ export type ContestPullers = Record<string, () => Promise<Contest[]>>;
 export const loadContests = (): Contests => readJson<Contests>(P.data('contests.json'), { at: null, errors: {}, list: [] });
 const iso = (ms: number) => new Date(ms).toISOString();
 export const endsAt = (c: Contest) => Date.parse(c.start) + c.minutes * 60000;
+const isLive = (c: Contest, now: number) => Date.parse(c.start) <= now && endsAt(c) > now;
+/** The platform's contest running now, if the last list knew of one. */
+export const liveContest = (platform: string, now = Date.now(), list = loadContests().list) => list.find((c) => c.platform === platform && isLive(c, now));
 
 export function parseCodeforcesContests(json: any): Contest[] {
   return (json?.result ?? []).filter((c: any) => (c.phase === 'BEFORE' || c.phase === 'CODING') && c.startTimeSeconds).map((c: any) => ({
@@ -78,7 +81,11 @@ export function syncContests(pull: ContestPullers = FETCH, now = Date.now()): Pr
         return before.list.filter((c) => c.platform === id);
       }
     }));
-    const list = lists.flat().filter((c) => endsAt(c) > now).sort((a, b) => a.start.localeCompare(b.start) || a.name.localeCompare(b.name));
+    const fresh = lists.flat();
+    // a running contest stays even when its platform's list no longer names it (LeetCode's "next two" may drop one
+    // once it starts: not confirmed); the LeetCode Submit guard reads it
+    const seen = new Set(fresh.map((c) => `${c.platform}/${c.id}`));
+    const list = [...fresh, ...before.list.filter((c) => isLive(c, now) && !seen.has(`${c.platform}/${c.id}`))].filter((c) => endsAt(c) > now).sort((a, b) => a.start.localeCompare(b.start) || a.name.localeCompare(b.name));
     const out: Contests = { at: isoLocal(), errors, list };
     writeJson(P.data('contests.json'), out);
     return out;

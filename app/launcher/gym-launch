@@ -1,6 +1,7 @@
 #!/bin/sh
 # DSA Gym launcher. Started from the app grid, so PATH is minimal: node comes from gym/config.json.
-app=$(cd "$(dirname "$(readlink -f "$0")")/.." && pwd -P)
+# older macOS has no readlink -f: there the path is taken as given
+app=$(cd "$(dirname "$(readlink -f "$0" 2>/dev/null || echo "$0")")/.." && pwd -P)
 config="$app/../gym/config.json"
 node=""
 [ -f "$config" ] && node=$(sed -n 's/.*"node": *"\([^"]*\)".*/\1/p' "$config" | head -1)
@@ -9,6 +10,7 @@ if [ -z "$node" ]; then
   msg="DSA Gym: node was not found. Run 'npm run install-launcher' in $app from a terminal."
   echo "$msg" >&2
   command -v notify-send >/dev/null && notify-send "DSA Gym" "$msg"
+  command -v osascript >/dev/null && osascript -e "display notification \"$msg\" with title \"DSA Gym\""
   exit 1
 fi
 exec "$node" "$app/dist/launcher/launch.js"
