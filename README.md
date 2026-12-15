@@ -1,7 +1,7 @@
 # DSA Gym
 
 A local practice app for DSA in C++: a problem panel, an editor, a local judge with Run and Submit,
-a coach (an AI agent in a terminal pane), your own notes as a graph, a dashboard of heatmaps, and the
+a coach (an AI agent you chat with, or use in its terminal), your own notes as a graph, a dashboard of heatmaps, and the
 coach's notebook about you. Single user, runs on your laptop only.
 
 ```
@@ -25,7 +25,7 @@ dsa-gym/
 - A Linux laptop, a Mac with Apple Silicon, or a Windows 10/11 PC with WSL 2, with internet and about 2 GB of free disk (the app's packages alone are about 400 MB).
 - An account for one coding agent: **Claude** (Claude Code), **OpenAI** (Codex) or **Google** (Gemini CLI), or instead an
   **OpenRouter** key for Claude Code or Codex (see [OpenRouter](#openrouter-optional)). The coach is built and tested
-  with Claude Code.
+  with Claude Code; its chat was also tested with Codex, and not yet with a signed-in Gemini CLI.
 - Optional: a LeetCode account signed in on **Brave or Chrome**, to send solutions to LeetCode from the app.
 - Optional: your usernames on Codeforces, LeetCode, CodeChef, HackerRank and SmartInterviews, for the activity calendar.
 
@@ -173,16 +173,17 @@ Click **DSA Gym** in the app grid (press the Super key and type "DSA Gym"), or r
 On a Mac, open it with Spotlight (Cmd+Space, type "DSA Gym") or Launchpad.
 The first start builds the three seed problems (under a minute).
 
-With Claude Code, the coach pane shows a "trust this folder" question for `gym/` the first time: press Down, then
-Enter. The Hint, Review and New problem buttons work after that.
+The first time, the coach's agent asks if it may trust the `gym/` folder, and only its terminal shows that question.
+Press **Open the terminal** in the chat and answer it (Claude Code: Down, then Enter), then switch back to **Chat** at the
+bottom of the pane. The Hint, Review and New problem buttons work after that.
 
 ## First start
 
-The app asks a few things once: your name, your handles on Codeforces, LeetCode, CodeChef, HackerRank and
-SmartInterviews (each optional: leave one empty and it is not linked), which agent runs in the coach pane
-(Claude Code, Codex, Gemini CLI, or a command of your own), and optionally an OpenRouter key (below). The same screen
-has a QR code for the phone app. Change any of it later in Settings, "Profile, handles and agent". Your data stays in
-`~/dsa-gym/gym` on your laptop.
+Four short steps, each of which you can skip: your name; your handles on Codeforces, LeetCode, CodeChef, HackerRank and
+SmartInterviews (leave one empty and it is not linked); which agent is your coach (Claude Code, Codex, Gemini CLI, or a
+command of your own, and optionally an OpenRouter key, below); and extras: a QR code for the phone app and two browser
+extensions. Change any of it later in Settings, "Profile, handles and agent". Your data stays in `~/dsa-gym/gym` on your
+laptop.
 
 ## OpenRouter (optional)
 
@@ -203,14 +204,17 @@ the key is used.
 ## Phone app (Android, optional)
 
 An alarm 15 minutes before each coding contest (Codeforces, LeetCode, CodeChef, HackerRank). It reads the public
-contest lists by itself; the laptop can be off.
+contest lists by itself; the laptop can be off. In its settings: 5 minutes to 1 hour before, an alarm or a normal
+notification, snooze, how long it rings, a list of the day's contests each morning (on, at 8:00) and an earlier quiet
+heads-up (off). "Rated only" keeps the rated contests.
 
 1. Scan the QR code on the app's setup screen (also in Settings, "Profile, handles and agent") with the phone's
    camera, or open [github.com/justutsav/dsa-gym-starter/releases/latest](https://github.com/justutsav/dsa-gym-starter/releases/latest).
 2. Under **Assets**, tap `dsa-gym-<version>.apk` to download it, then open the download.
 3. Android asks to let your browser install apps: allow it, go back and tap **Install**. If Play Protect warns about
    an unknown app, choose to install anyway (it is built from this repository, not from the Play Store).
-4. Open **DSA Gym** and allow notifications and alarms when it asks. "Ring a test alarm" checks that it rings.
+4. Open **DSA Gym** and allow notifications and alarms when it asks. "Ring a test alarm" in its settings checks that it
+   rings.
 
 ## Updates
 
@@ -227,13 +231,23 @@ Custom input also gets LeetCode's expected answer, and Submit sends the code to 
 Brave or Chrome (sign in to leetcode.com there first; on Windows, the Chrome inside Ubuntu). Your `cout` lines are switched off when it is sent.
 Problems with trees, linked lists or graphs: Submit works, Run on the laptop is not built yet.
 
+## Problems from Codeforces, CodeChef, AtCoder and other sites
+
+Add the [Competitive Companion](https://github.com/jmerle/competitive-companion) extension to your browser (links and
+steps are in Settings, Extensions). Open a problem page and press its green **+**: the problem arrives in the gym with
+its limits and sample tests, ready to Run. The gym has no hidden tests for it, so a pass is not a verdict and it is not
+scored: submit on the site. It works beside CPH in VS Code, nothing to set. Only programs on your computer can reach this,
+and a switch in the same place turns it off.
+
 ## The coach
 
 The coach is Claude Code running in `gym/`, following `gym/CLAUDE.md`. On the first session it asks
 your name, your level and the language you want explanations in, then starts `gym/learnings.md`,
 its notebook about you.
 
-It runs in the pane on the right of the app. To talk to it from a terminal instead, open Claude Code in `gym/`:
+It runs in the pane on the right of the app, as a chat. **Chat | Terminal** at the bottom of the pane switches between the
+chat and the agent's own terminal: one conversation, two views. Paste or drop images into the chat (Claude Code and
+Codex). To talk to it from a terminal of your own, open Claude Code in `gym/`:
 
 ```bash
 cd ~/dsa-gym/gym && claude
@@ -246,7 +260,7 @@ cd ~/dsa-gym/gym && claude
   reveals the first one and costs 5 points.
 - **Solution** unlocks on Accepted, or with "Give up and view" (the problem then counts as studied).
 - **Approach**: nudges that open one at a time (the first one opened before solving costs 5 points, once).
-- **Coach**: type to it like any Claude Code session, or use Hint, Review and New problem. It never
+- **Coach**: chat with it, or use Hint, Review and New problem. It never
   edits your code: a permission rule blocks writes to `workspace/`. Problems you bring from outside
   the app are coached the same way and never touch a score.
 - **Notes**: one markdown file per topic in `gym/notes/`, headings are the branches. The coach edits
@@ -254,7 +268,12 @@ cd ~/dsa-gym/gym && claude
 - **Dashboard**: progress map, activity calendar, topic by level, mistakes by week, score sheet.
   `gym stats` prints the same numbers.
 - **Learnings**: `gym/learnings.md`, kept by the coach.
-- Shortcuts: Ctrl+1 to Ctrl+5 switch views, Ctrl+N new problem, Ctrl+H hint, Ctrl+, settings.
+- **Contests**: the next contests of four platforms, with a "Rated only" filter.
+- **Visuals**: the coach draws what it explains: arrays with their pointers, trees, graphs, linked lists, grids, bits, a
+  roadmap of your plan, and walk-throughs you step with the arrow keys. Ask in the chat, or press My code, The idea or
+  My roadmap in the Visuals tab. Pin a drawing to keep it on top; Remove has an Undo.
+- Shortcuts: Alt+1 to Alt+6 switch views, Ctrl+1 to Ctrl+8 the tabs of the coach's pane, Ctrl+N new problem, Ctrl+H hint,
+  Ctrl+, settings (all of them are in Settings, Shortcuts).
 
 Score = max(30, 100 − 10 × wrong − hint − 5 × reveals), fixed at the first Accepted.
 Hint cost is 0, 5, 15 or 30 for the highest hint level used.
