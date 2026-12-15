@@ -35,8 +35,10 @@ export function checkSetup(body: any, pathVar: string): SetupAnswers {
   const platforms: Record<string, string> = {};
   for (const { id, name: label } of PLATFORMS) {
     const raw = body?.platforms?.[id];
-    const handle = typeof raw === 'string' ? raw.trim() : '';
+    let handle = typeof raw === 'string' ? raw.trim() : '';
     if (!handle) continue;
+    // A pasted profile link (codeforces.com/profile/<handle>/, leetcode.com/u/<handle>) gives its last path part.
+    if (/^(https?:\/\/)?([\w-]+\.)+[a-z]+\//i.test(handle)) handle = handle.split(/[?#]/)[0].split('/').filter(Boolean).pop() ?? '';
     if (!HANDLE.test(handle)) throw new Error(`${label}: a handle is letters, digits and . _ - @, up to 64`);
     platforms[id] = handle;
   }
