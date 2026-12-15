@@ -18,7 +18,7 @@ dsa-gym/
 | **Windows** 10 (21H2 or newer) or 11 | Through WSL 2: see [Install on Windows](#install-on-windows-through-wsl-2). Not tested on a Windows PC yet. |
 | **macOS** with Apple Silicon | Yes: see [Install on macOS](#install-on-macos). Tested on GitHub's macOS 15 machines, not on a personal Mac yet. Intel Macs are not tested. |
 | **Android** phone, 8.1 or newer | Optional: the contest-alarm app, an `.apk` from [Releases](https://github.com/justutsav/dsa-gym-starter/releases/latest). |
-| iPhone | Not available. |
+| **iPhone**, iOS 16 or newer | Optional: the same app as an `.ipa`, installed from a Mac or Windows computer (see [On an iPhone](#on-an-iphone)). Real alarms need iOS 26. Tested on a simulator, not on a personal iPhone yet. |
 
 ## What you need
 
@@ -208,14 +208,16 @@ four characters), never logs it, and gives it only to the coach's agent, in its 
 Settings deletes it. If Claude Code was signed in to a Claude account before, run `/logout` once in the coach pane so
 the key is used.
 
-## Phone app (Android, optional)
+## Phone app (optional)
 
 An alarm 15 minutes before each coding contest (Codeforces, LeetCode, CodeChef, HackerRank). It reads the public
 contest lists by itself; the laptop can be off. In its settings: 5 minutes to 1 hour before, an alarm or a normal
 notification, snooze, how long it rings, a list of the day's contests each morning (on, at 8:00) and an earlier quiet
 heads-up (off). "Rated only" keeps the rated contests.
 
-1. Scan the QR code on the app's setup screen (also in Settings, "Profile, handles and agent") with the phone's
+### On Android
+
+1. Scan the QR code on the app's setup screen (also in Settings, "Phone") with the phone's
    camera, or open [github.com/justutsav/dsa-gym-starter/releases/latest](https://github.com/justutsav/dsa-gym-starter/releases/latest).
 2. Under **Assets**, tap `dsa-gym-<version>.apk` to download it, then open the download.
 3. Android asks to let your browser install apps: allow it, go back and tap **Install**. If Play Protect warns about
@@ -223,12 +225,27 @@ heads-up (off). "Rated only" keeps the rated contests.
 4. Open **DSA Gym** and allow notifications and alarms when it asks. "Ring a test alarm" in its settings checks that it
    rings.
 
+### On an iPhone
+
+Apple installs no app from a link outside its store, so this takes a Mac or Windows computer and your own Apple ID.
+
+1. On the computer, download `dsa-gym-<version>.ipa` under **Assets** of the
+   [latest release](https://github.com/justutsav/dsa-gym-starter/releases/latest), and install [Sideloadly](https://sideloadly.io).
+2. Connect the iPhone, open the `.ipa` in Sideloadly and sign it with your Apple ID.
+3. On the iPhone, trust your Apple ID in Settings, General, VPN & Device Management, and turn on Developer Mode in
+   Settings, Privacy & Security.
+4. Open **DSA Gym** and allow alarms and notifications. "Ring a test alarm" in its settings checks that it rings.
+
+With a free Apple ID the app runs for 7 days; then repeat step 2. On iOS 26 it sets real alarms with Snooze and Stop
+(the Snooze button has not been tried on a real iPhone yet; if it does nothing, use Stop).
+On iOS 16 to 18 it sends a normal notification, which Silent mode mutes.
+
 ## Updates
 
 When a new version is out, the app shows a card. Install moves this folder to the new release (`git` fast-forward,
 then a build) and the app restarts on its own. A folder with your own changes is left alone: update it by hand.
 
-The phone app shows the same card when a newer `.apk` is out; Install opens the download.
+The phone app shows the same card: on Android, Install opens the new `.apk`; on an iPhone it opens the release page.
 
 ## LeetCode problems
 
