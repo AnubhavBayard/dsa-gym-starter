@@ -12,7 +12,9 @@ import {
   runSamples, saveCode, solutionViewed, submit,
 } from '../shared/actions';
 import { buildId } from '../shared/build';
-import { JudgeResult } from '../shared/judge';
+import { JudgeResult, compile } from '../shared/judge';
+import { DebugAction, debugEval, debugFrame, debugPause, debugStart, debugStep, debugStop } from '../shared/debug';
+import { lcCompileText, lcProgram, notBuilt, unsupported } from '../shared/leetcode';
 import { parseLearnings } from '../shared/learnings';
 import { loadContests, syncContests } from '../shared/contests';
 import { syncOutside } from '../shared/outside';
@@ -102,6 +104,16 @@ function readBody(req: http.IncomingMessage): Promise<any> {
     });
     req.on('error', reject);
   });
+}
+
+/** Breakpoint lines from the browser: whole numbers 1..100000, at most 200 of them. */
+function debugLines(v: unknown): number[] {
+  if (!Array.isArray(v) || v.length > 200 || !v.every((n) => Number.isInteger(n) && n >= 1 && n <= 100000)) throw new HttpError(400, 'breakpoints must be line numbers');
+  return v;
+}
+function debugFrameNo(v: unknown): number {
+  if (!Number.isInteger(v) || (v as number) < 0 || (v as number) > 10000) throw new HttpError(400, 'frame must be a frame number');
+  return v as number;
 }
 
 function requireCode(body: any): string {
@@ -271,6 +283,32 @@ const routes: [string, RegExp, Handler][] = [
       throw new HttpError(403, 'The solution is locked until you solve the problem or give up.');
     }
   }],
+  // the debugger (shared/debug.ts): C++ only, one session at a time
+  ['POST', /^\/api\/debug\/start\/([^/]+)$/, async (m, body) => {
+    const meta = readyMeta(m[1]);
+    const code = requireCode(body);
+    const lang = asLang(body.lang);
+    if (lang !== 'cpp') throw new HttpError(400, 'The debugger is C++ only for now.');
+    const lc = meta.checker === 'leetcode';
+    const why = lc ? unsupported(meta) : null;
+    if (why) throw new HttpError(400, notBuilt(why));
+    saveCode(m[1], code, lang);
+    const c = compile(lc ? lcProgram(meta, code) : code, 'debug');
+    if (!c.ok) return { compiled: false, diagnostics: c.diagnostics, compileOutput: lc ? lcCompileText(c.stderr) : c.stderr };
+    const input = typeof body.input === 'string' ? body.input.slice(0, 1024 * 1024) : '';
+    return { compiled: true, diagnostics: c.diagnostics, state: await debugStart(c.bin, input, debugLines(body.breakpoints)) };
+  }],
+  ['POST', /^\/api\/debug\/step$/, async (_m, body) => {
+    if (!['continue', 'next', 'step', 'finish'].includes(body.action)) throw new HttpError(400, 'action must be continue, next, step or finish');
+    return debugStep(body.action as DebugAction, debugLines(body.breakpoints));
+  }],
+  ['POST', /^\/api\/debug\/frame$/, async (_m, body) => ({ vars: await debugFrame(debugFrameNo(body.frame)) })],
+  ['POST', /^\/api\/debug\/eval$/, async (_m, body) => {
+    if (typeof body.expr !== 'string' || !body.expr.trim() || body.expr.length > 2000) throw new HttpError(400, 'expr must be a short expression');
+    return { value: await debugEval(body.expr, debugFrameNo(body.frame)) };
+  }],
+  ['POST', /^\/api\/debug\/pause$/, () => { debugPause(); return { ok: true }; }],
+  ['POST', /^\/api\/debug\/stop$/, () => { debugStop(); return { ok: true }; }],
   ['POST', /^\/api\/approach\/([^/]+)$/, (m) => {
     readyMeta(m[1]);
     return readApproach(m[1]);
@@ -602,6 +640,7 @@ function watchGym() {
 function shutdown() {
   coach.stop();
   tabs.stop();
+  debugStop(); // gdb and his paused program go with the server
   try {
     fs.rmSync(P.data('.token'), { force: true });
   } catch {
@@ -616,6 +655,7 @@ function restart() {
   const handover = JSON.stringify(tabs.handover());
   coach.stop();
   tabs.stop();
+  debugStop();
   spawn(process.execPath, process.argv.slice(1), { cwd: process.cwd(), detached: true, stdio: 'inherit', env: { ...process.env, GYM_TOKEN: TOKEN, GYM_TABS: handover } }).unref();
   process.exit(0); // frees the port; the new process retries until it can listen
 }
