@@ -23,9 +23,12 @@ dsa-gym/
 ## What you need
 
 - A Linux laptop, a Mac with Apple Silicon, or a Windows 10/11 PC with WSL 2, with internet and about 2 GB of free disk (the app's packages alone are about 400 MB).
-- An account for one coding agent: **Claude** (Claude Code), **OpenAI** (Codex) or **Google** (Gemini CLI), or instead an
-  **OpenRouter** key for Claude Code or Codex (see [OpenRouter](#openrouter-optional)). The coach is built and tested
-  with Claude Code; its chat was also tested with Codex, and not yet with a signed-in Gemini CLI.
+- An account for one coding agent: **Google** (Antigravity CLI, the default: free with a personal Google account, up to a
+  weekly limit, from age 18), **Claude** (Claude Code) or **OpenAI** (Codex), or instead an **OpenRouter** key for Claude
+  Code or Codex (see [OpenRouter](#openrouter-optional)). Gemini CLI works too, but only with a paid Gemini API key or a
+  company licence: Google moved personal accounts to Antigravity CLI on 18 June 2026. The coach is built and tested with
+  Claude Code; its chat was also tested with Codex. Antigravity CLI has no chat view yet, it talks in its terminal, and
+  neither it nor Gemini CLI has been tested signed in.
 - Optional: a LeetCode account signed in on **Brave or Chrome**, to send solutions to LeetCode from the app.
 - Optional: your usernames on Codeforces, LeetCode, CodeChef, HackerRank and SmartInterviews, for the activity calendar.
 
@@ -62,6 +65,10 @@ sudo apt install -y ./google-chrome-stable_current_amd64.deb
 **4. One coding agent.** Pick one, install it, then run it once in a terminal to sign in.
 
 ```bash
+curl -fsSL https://antigravity.google/cli/install.sh | bash   # Antigravity CLI, the default. Then run: agy
+```
+
+```bash
 npm install -g @anthropic-ai/claude-code   # Claude Code. Then run: claude   (sign in, then type /exit)
 ```
 
@@ -70,7 +77,7 @@ npm install -g @openai/codex               # Codex. Then run: codex
 ```
 
 ```bash
-npm install -g @google/gemini-cli          # Gemini CLI. Then run: gemini
+npm install -g @google/gemini-cli          # Gemini CLI (paid API key or company licence). Then run: gemini
 ```
 
 **5. DSA Gym:**
@@ -180,15 +187,15 @@ bottom of the pane. The Hint, Review and New problem buttons work after that.
 ## First start
 
 Four short steps, each of which you can skip: your name; your handles on Codeforces, LeetCode, CodeChef, HackerRank and
-SmartInterviews (leave one empty and it is not linked); which agent is your coach (Claude Code, Codex, Gemini CLI, or a
-command of your own, and optionally an OpenRouter key, below); and extras: a QR code for the phone app and two browser
+SmartInterviews (leave one empty and it is not linked); which agent is your coach (Antigravity CLI, Claude Code, Codex,
+Gemini CLI, or a command of your own, and optionally an OpenRouter key, below); and extras: a QR code for the phone app and two browser
 extensions. Change any of it later in Settings, "Profile, handles and agent". Your data stays in `~/dsa-gym/gym` on your
 laptop.
 
 ## OpenRouter (optional)
 
 With an [OpenRouter](https://openrouter.ai) key, Claude Code and Codex in the coach pane run on OpenRouter, billed to
-that key, so you do not need a Claude or ChatGPT subscription. Gemini CLI cannot use it.
+that key, so you do not need a Claude or ChatGPT subscription. Antigravity CLI and Gemini CLI cannot use it.
 
 1. Make a key at [openrouter.ai/settings/keys](https://openrouter.ai/settings/keys) (it starts with `sk-or-`). Give it a
    credit limit there.
@@ -241,13 +248,14 @@ and a switch in the same place turns it off.
 
 ## The coach
 
-The coach is Claude Code running in `gym/`, following `gym/CLAUDE.md`. On the first session it asks
+The coach is the agent you picked, running in `gym/` and following `gym/CLAUDE.md`. On the first session it asks
 your name, your level and the language you want explanations in, then starts `gym/learnings.md`,
 its notebook about you.
 
 It runs in the pane on the right of the app, as a chat. **Chat | Terminal** at the bottom of the pane switches between the
-chat and the agent's own terminal: one conversation, two views. Paste or drop images into the chat (Claude Code and
-Codex). To talk to it from a terminal of your own, open Claude Code in `gym/`:
+chat and the agent's own terminal: one conversation, two views (Antigravity CLI has the
+terminal only). Paste or drop images into the chat (Claude Code and
+Codex). To talk to it from a terminal of your own, open your agent in `gym/`, for Claude Code:
 
 ```bash
 cd ~/dsa-gym/gym && claude
