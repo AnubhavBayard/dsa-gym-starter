@@ -1,6 +1,7 @@
-// Monaco, C++ only. No AI completion of any kind: he types the solution himself.
+// Monaco, C++ or Java. No AI completion of any kind: he types the solution himself.
 import 'monaco-editor/features/register.all';
 import 'monaco-editor/languages/definitions/cpp/register';
+import 'monaco-editor/languages/definitions/java/register';
 import * as monaco from 'monaco-editor/editor/editor.api';
 import EditorWorker from 'monaco-editor/editor/editor.worker?worker';
 import { forwardRef, useEffect, useImperativeHandle, useRef } from 'react';
@@ -27,7 +28,8 @@ export interface EditorHandle {
 
 interface Props {
   code: string; // initial code for this problem
-  docKey: string; // changes when another problem is opened
+  lang: 'cpp' | 'java';
+  docKey: string; // changes when another problem (or language) is opened
   diagnostics: Diagnostic[];
   onChange(code: string): void;
   onRun(): void;
@@ -48,7 +50,7 @@ export const Editor = forwardRef<EditorHandle, Props>(function Editor(props, ref
       if (gone) return;
       const ed = monaco.editor.create(host.current!, {
         value: latest.current.code,
-        language: 'cpp',
+        language: latest.current.lang,
         theme: 'gym',
         automaticLayout: true,
         fontSize: parseFloat(token('--fs-code')) || 12.5,
@@ -83,6 +85,8 @@ export const Editor = forwardRef<EditorHandle, Props>(function Editor(props, ref
   // another problem: swap the text without firing a save of the old problem's code
   useEffect(() => {
     const ed = editor.current;
+    const model = ed?.getModel();
+    if (model) monaco.editor.setModelLanguage(model, props.lang);
     if (!ed || ed.getValue() === props.code) return;
     swapping.current = true;
     ed.setValue(props.code);
