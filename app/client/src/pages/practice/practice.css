@@ -136,6 +136,7 @@
 .vband .verdict { background: none; font-size: var(--fs-emph); font-weight: 600; }
 .vband .verdict .lucide { width: 17px; height: 17px; }
 .vband-count { color: var(--text); font-weight: 500; white-space: nowrap; }
+.vband-why { flex: 99 1 200px; white-space: normal; min-width: 0; } /* wraps beside the band's buttons, never pushes them to a row of their own */
 .vband-busy, .vband-idle { display: inline-flex; align-items: center; gap: 8px; padding-left: 6px; color: var(--text-2); font-weight: 500; white-space: nowrap; }
 .vband-idle { gap: 6px; color: var(--text-3); }
 .vband-idle .lucide, .vband-busy .lucide { color: var(--text-3); }

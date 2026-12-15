@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { parseNotes } from './notes';
 import { JudgeResult, TestResult, compile, enqueue, judge, judgeTests, runOneTest } from './judge';
-import { LcVerdict, lcCompileText, lcMatch, lcProgram, lcRun, lcSubmit, lcWrap, notBuilt, unsupported } from './leetcode';
+import { LcError, LcVerdict, lcCompileText, lcMatch, lcProgram, lcRun, lcSubmit, lcWrap, notBuilt, unsupported } from './leetcode';
 import {
   GYM_DIR, Lang, P, Submission, State, codeLang, isoLocal, listTests, loadEvents, loadMeta, loadState, loadSubmissions,
   logEvent, appendJsonl, saveState, writeFileAtomic, writeJson, readJson,
@@ -79,7 +79,7 @@ export function runSamples(id: string, code: string, customInput?: string, lang:
             if (r.status === 'pass' && !lcMatch(l.expected, r.got ?? '', !!meta.source?.anyOrder)) res.custom.status = 'wa';
           } else res.custom.lcError = `LeetCode gave no expected answer (${l.status}${l.error ? `: ${l.error.split('\n')[0]}` : ''}).`;
         } catch (e: any) {
-          res.custom.lcError = e.message;
+          res.custom.lcError = `No expected answer to compare with.\n${e.message}`;
         }
       }
     }
@@ -120,7 +120,10 @@ async function judgeLeetCode(meta: ReturnType<typeof loadMeta>, code: string): P
     const c = compile(lcProgram(meta, lcWrap(code)));
     if (!c.ok) return { ...nothingRun(), verdict: 'CE', compiled: false, diagnostics: c.diagnostics, compileOutput: `${lcCompileText(c.stderr)}\nNot sent to LeetCode: it does not compile.` };
   }
-  const v = await lcSubmit(meta.source!, code);
+  const v = await lcSubmit(meta.source!, code).catch((e) => {
+    if (e instanceof LcError) e.message += `\nYour code is saved, and nothing was counted here.${unsupported(meta) ? '' : ' Run still checks the examples on this laptop.'}`;
+    throw e;
+  });
   const status = ({ WA: 'wa', TLE: 'tle', RE: 're' } as const)[v.verdict as 'WA'];
   const test: TestResult | null = status
     ? { name: LC_TEST, sample: true, status, timeMs: parseInt(v.runtime ?? '') || 0, detail: v.detail, got: v.output ?? '', prints: v.stdout }

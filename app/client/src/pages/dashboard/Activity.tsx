@@ -39,7 +39,7 @@ export function Activity({ stats, today, monday }: { stats: Stats; today: string
     setSyncing(true);
     api<{ id: string; error: string | null }[]>('POST', 'outside/sync').then(
       (r) => { // the new days come with the server's `changed` message; only a failure needs a word here
-        const failed = outside.filter((o) => r.find((x) => x.id === o.id)?.error).map((o) => o.name);
+        const failed = outside.flatMap((o) => { const e = r.find((x) => x.id === o.id)?.error; return e ? [`${o.name} (${e})`] : []; });
         if (failed.length) toast({ tone: 'error', message: `Could not read ${failed.join(', ')}. The days from the last sync stay.` });
       },
       (e) => toast({ tone: 'error', message: `Could not sync: ${e.message}` }),

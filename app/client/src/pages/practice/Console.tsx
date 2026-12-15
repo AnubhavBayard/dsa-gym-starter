@@ -88,13 +88,16 @@ export function Console({ result, busy, error, reveal, revealCost, samples, open
   const warnings = result?.diagnostics.filter((d) => d.severity === 'warning') ?? [];
   const t = tests.find((x) => x.name === sel) ?? null;
 
+  const [errorHead, ...more] = error.split('\n');
+  const errorRest = more.join('\n');
   let band: React.ReactNode;
   let bandTone = 'neutral';
   if (busy) {
     band = <span className="vband-busy"><Loader className="spin" aria-hidden="true" />{busy === 'run' ? (params ? 'Running the examples on this laptop' : 'Running the samples') : params ? 'Waiting for LeetCode' : 'Judging every test'}</span>;
   } else if (error) {
-    bandTone = 'wa';
-    band = <span className="verdict verdict-wa"><CircleAlert aria-hidden="true" />Could not judge</span>;
+    // more than one line: the first says what is wrong (LeetCode is down, say), so it stands in the band, in amber: red is for his code
+    bandTone = errorRest ? 'tle' : 'wa';
+    band = <><span className={`verdict verdict-${bandTone}`}><CircleAlert aria-hidden="true" />Could not judge</span>{errorRest && <span className="vband-count vband-why">{errorHead}</span>}</>;
   } else if (result?.notice) {
     band = <span className="vband-idle"><Info aria-hidden="true" />Run on this laptop is not built for this problem</span>;
   } else if (!result) {
@@ -190,7 +193,7 @@ export function Console({ result, busy, error, reveal, revealCost, samples, open
           ) : result?.notice ? (
             <div className="io io-1"><div><span className="io-label">Run on this laptop</span><pre className="io-wrap">{result.notice}</pre></div></div>
           ) : error ? (
-            <div className="io io-1"><div><span className="io-label">Error</span><pre className="io-wrap">{error}</pre></div></div>
+            <div className="io io-1"><div><span className="io-label">{errorRest ? 'What to do' : 'Error'}</span><pre className="io-wrap">{errorRest || error}</pre></div></div>
           ) : result && !result.compiled ? (
             <div className="io io-1"><div><span className="io-label">Compiler</span><pre>{result.compileOutput}</pre></div></div>
           ) : t ? (

@@ -142,35 +142,85 @@ const UA = 'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Geck
 // missing and nothing says so; give those two readers a `cut` when an account that large is linked
 const PAGES = 30;
 
-export async function get(url: string, init: RequestInit = {}): Promise<Response> {
-  const res = await fetch(url, { ...init, headers: { 'user-agent': UA, ...init.headers }, signal: AbortSignal.timeout(20000) });
-  if (res.ok) return res;
+/** A site that did not give what was asked. The message fits after its name: "LeetCode: down for maintenance". */
+export class SiteError extends Error {
+  constructor(message: string, readonly kind: 'offline' | 'maintenance' | 'down' | 'busy' | 'blocked' | 'refused', readonly status = 0) {
+    super(message);
+  }
+}
+
+/** fetch threw: nothing came back. */
+function noAnswer(e: any, seconds: number): SiteError {
+  const code = String(e?.cause?.code ?? '');
+  if (/^(ENOTFOUND|EAI_AGAIN|ENETUNREACH|ENETDOWN)$/.test(code)) return new SiteError('this computer is offline', 'offline');
+  return new SiteError(e?.name === 'TimeoutError' ? `no answer in ${seconds} s` : `could not connect${code ? ` (${code})` : ''}`, 'down');
+}
+
+/** An error code, or a web page where data should be. */
+function badAnswer(res: Response, body: string): SiteError {
+  const http = `HTTP ${res.status}`;
+  // a 200 page counts only when its title or a heading says so: an ordinary page may announce a coming maintenance
+  if (/maintenance/i.test(res.url) || (res.status >= 500 ? /maintenance/i : /<(title|h[1-3])\b[^>]*>[^<]*maintenance/i).test(body)) return new SiteError('down for maintenance', 'maintenance', res.status);
+  if (res.headers.get('cf-mitigated') === 'challenge') return new SiteError(`its bot check stopped the request (${http})`, 'blocked', res.status);
+  if (res.status === 429) return new SiteError(`too many requests for now (${http})`, 'busy', res.status);
+  if (res.ok) return new SiteError('a web page came instead of data', 'down', res.status);
   let said = '';
   try {
-    const j = JSON.parse(await res.text());
-    said = String(j.comment || j.message || j.error || ''); // "handle: User with handle x not found", "Not Found"
+    const j = JSON.parse(body);
+    said = String(j.comment || j.message || j.error || j.errors?.[0]?.message || ''); // "handle: User with handle x not found", "Not Found"
   } catch {
     /* not JSON */
   }
-  throw new Error(said ? `${said} (HTTP ${res.status})` : `HTTP ${res.status}`);
+  if (res.status >= 500) return new SiteError(`trouble on its side (${http}${said ? `: ${said}` : ''})`, 'down', res.status);
+  return new SiteError(said ? `${said} (${http})` : `it refused the request (${http})`, 'refused', res.status);
+}
+
+export async function get(url: string, init: RequestInit = {}, seconds = 20): Promise<Response> {
+  let res: Response;
+  try {
+    res = await fetch(url, { ...init, headers: { 'user-agent': UA, ...init.headers }, signal: AbortSignal.timeout(seconds * 1000) });
+  } catch (e) {
+    throw noAnswer(e, seconds);
+  }
+  if (!res.ok) throw badAnswer(res, await res.text().catch(() => ''));
+  return res;
+}
+
+export async function getJson(url: string, init: RequestInit = {}, seconds = 20): Promise<any> {
+  const res = await get(url, init, seconds);
+  const body = await res.text().catch((e) => { throw noAnswer(e, seconds); });
+  try {
+    return JSON.parse(body);
+  } catch {
+    throw badAnswer(res, body);
+  }
+}
+
+/** A maintenance LeetCode announced on its site, kept in data/contests.json (shared/contests.ts reads it with the lists). */
+export interface Maintenance { start: string; minutes: number }
+/** The announced maintenance that covers this moment: to 2 hours past its end, since "about 30 minutes" can run over. */
+export function lcMaintenance(now = Date.now()): Maintenance | null {
+  const m = readJson<{ maintenance?: Maintenance | null }>(P.data('contests.json'), {}).maintenance;
+  const start = m ? Date.parse(m.start) : NaN;
+  return m && now >= start - 10 * 60000 && now < start + m.minutes * 60000 + 2 * 3600000 ? m : null;
 }
 
 const LC_QUERY = `query($u:String!,$y:Int){matchedUser(username:$u){userCalendar(year:$y){activeYears submissionCalendar}} recentSubmissionList(username:$u,limit:${LC_LIST}){id timestamp statusDisplay}}`;
 
 const FETCH: Pullers = {
   async codeforces(h) {
-    return parseCodeforces(await (await get(`https://codeforces.com/api/user.status?handle=${encodeURIComponent(h)}`)).json());
+    return parseCodeforces(await getJson(`https://codeforces.com/api/user.status?handle=${encodeURIComponent(h)}`));
   },
 
   async leetcode(h) {
     const ask = async (year: number) => {
-      const res = await get('https://leetcode.com/graphql', {
+      const j = await getJson('https://leetcode.com/graphql', {
         method: 'POST',
         headers: { 'content-type': 'application/json', referer: 'https://leetcode.com/' },
         body: JSON.stringify({ query: LC_QUERY, variables: { u: h, y: year } }),
       });
-      const j = await res.json();
-      if (!j?.data?.matchedUser) throw new Error(j?.errors?.[0]?.message || 'no such user'); // "That user does not exist."
+      // "That user does not exist."; with no data at all it is LeetCode that failed, not his handle
+      if (!j?.data?.matchedUser) throw j?.data || j?.errors ? new Error(j.errors?.[0]?.message || 'no such user') : new SiteError('an empty answer', 'down');
       return j.data;
     };
     const thisYear = new Date().getUTCFullYear();
@@ -186,7 +236,7 @@ const FETCH: Pullers = {
     const days = parseCodeChefDays(await (await get(`https://www.codechef.com/users/${encodeURIComponent(h)}`)).text());
     const ac: Record<string, string> = {};
     for (let page = 0, pages = 1; page < Math.min(pages, PAGES); page++) {
-      const j = await (await get(`https://www.codechef.com/recent/user?page=${page}&user_handle=${encodeURIComponent(h)}`)).json();
+      const j = await getJson(`https://www.codechef.com/recent/user?page=${page}&user_handle=${encodeURIComponent(h)}`);
       pages = Number(j.max_page) || 1;
       const rows = parseCodeChefRecent(String(j.content ?? ''));
       for (const r of rows) if (r.ok) ac[r.key] = r.day;
@@ -198,10 +248,10 @@ const FETCH: Pullers = {
 
   async hackerrank(h, since) {
     const base = `https://www.hackerrank.com/rest/hackers/${encodeURIComponent(h)}`;
-    const histories = await (await get(`${base}/submission_histories`)).json();
+    const histories = await getJson(`${base}/submission_histories`);
     const solved: { ch_slug: string; con_slug: string; created_at: string }[] = [];
     for (let page = 0, cursor = ''; page < PAGES; page++) {
-      const j = await (await get(`${base}/recent_challenges?limit=20&cursor=${encodeURIComponent(cursor)}`)).json();
+      const j = await getJson(`${base}/recent_challenges?limit=20&cursor=${encodeURIComponent(cursor)}`);
       const models = Array.isArray(j.models) ? j.models : [];
       solved.push(...models);
       if (j.last_page || !models.length || !j.cursor || (since && localDay(models[models.length - 1].created_at) < since)) break;
@@ -211,16 +261,19 @@ const FETCH: Pullers = {
   },
 
   async smartinterviews(h) {
-    const j = await (await get(`https://hive.smartinterviews.in/api/user/getUserProfileData?username=${encodeURIComponent(h)}`)).json();
+    const j = await getJson(`https://hive.smartinterviews.in/api/user/getUserProfileData?username=${encodeURIComponent(h)}`);
     if (!j?.data) throw new Error(j?.message || 'unexpected answer');
     return parseSmartInterviews(j.data);
   },
 };
 
-export function why(e: any): string {
-  if (e?.name === 'TimeoutError') return 'no answer in 20 s';
-  if (e?.message === 'fetch failed') return `could not connect${e.cause?.code ? ` (${e.cause.code})` : ''}`; // offline, DNS, refused
-  return String(e?.message || e);
+/** Why a platform was not read, in words that fit after its name. */
+export function why(e: any, site = ''): string {
+  if (e?.name === 'TimeoutError') return 'no answer in 20 s'; // while its page was coming in
+  const m = site === 'leetcode' && e instanceof SiteError && (e.kind === 'down' || e.kind === 'maintenance') ? lcMaintenance() : null;
+  if (!m) return String(e?.message || e);
+  const at = new Date(m.start);
+  return `down for maintenance (its notice: ${at.getDate()} ${MONTHS[at.getMonth()]} ${pad(at.getHours())}:${pad(at.getMinutes())}, about ${m.minutes} minutes)`;
 }
 
 let running: Promise<Outside> | null = null;
@@ -243,7 +296,7 @@ export function syncOutside(pull: Pullers = FETCH): Promise<Outside> {
         const acFrom = !got.cut ? null : prev.at && got.cut.at <= Date.parse(prev.at) ? prev.acFrom : got.cut.from;
         return { handle, at, error: null, days: { ...prev.days, ...got.days }, ac: { ...prev.ac, ...got.ac }, acFrom };
       } catch (e) {
-        return { ...prev, error: why(e) };
+        return { ...prev, error: why(e, id) };
       }
     }));
     const next: Outside = {};

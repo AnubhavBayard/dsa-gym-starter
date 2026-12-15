@@ -6,6 +6,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { promisify } from 'node:util';
 import { type Contest, endsAt, liveContest, loadContests } from './contests';
+import { SiteError, getJson, why } from './outside';
 import { APP_DIR, LcFn, Meta, P, PROBLEM_ID, Source, allTopics, isoLocal, listProblems, loadConfig, loadTaxonomy, writeFileAtomic, writeJson } from './store';
 
 export class LcError extends Error {}
@@ -282,26 +283,38 @@ const noSync = () => {
   if (process.env.GYM_NO_SYNC === '1') fail('LeetCode calls are switched off here (GYM_NO_SYNC=1).');
 };
 
-async function http(method: string, url: string, headers: Record<string, string>, body?: unknown) {
-  noSync();
-  let r: Response;
-  try {
-    r = await fetch(url, { method, headers: { 'User-Agent': UA, 'Content-Type': 'application/json', ...headers }, body: body === undefined ? undefined : JSON.stringify(body), signal: AbortSignal.timeout(30000) });
-  } catch {
-    return fail('Could not reach leetcode.com: check the internet connection and try again.');
-  }
-  if (r.status === 401 || r.status === 403) fail('LeetCode did not accept the browser login: sign in to leetcode.com again in Brave or Chrome, then retry.');
-  if (r.status === 429) fail('LeetCode asks to slow down: wait a minute, then try again.');
-  if (!r.ok) fail(`LeetCode answered with an error (HTTP ${r.status}): try again in a minute.`);
-  try {
-    return await r.json();
-  } catch {
-    return fail('LeetCode sent an answer the gym does not understand.');
-  }
+const TODO: Record<SiteError['kind'], string> = {
+  offline: 'Check the internet connection, then try again.',
+  maintenance: 'It is not your code or this app. Try again when leetcode.com opens in your browser.',
+  down: 'It is not your code or this app. Try again when leetcode.com opens in your browser.',
+  busy: 'Wait a minute, then try again.',
+  blocked: 'Open leetcode.com in Brave or Chrome, see that it loads and that you are signed in there, then try again.',
+  refused: 'If it stays like this, the gym may need an update.',
+};
+
+/** What he reads when LeetCode did not do its part. The first line says what is wrong and whose side it is on (the console's
+ *  band shows it alone), the second what to do. `signedIn`: the call carried his login. */
+export function lcTrouble(e: unknown, signedIn = false): LcError {
+  if (!(e instanceof SiteError)) return new LcError(`LeetCode: ${why(e, 'leetcode')}`);
+  // an ended login gets 499 with a "403 Forbidden" page (seen 2026-12-16)
+  if (signedIn && e.kind === 'refused' && [401, 403, 499].includes(e.status)) return new LcError('LeetCode: your login has ended\nSign in to leetcode.com again in Brave or Chrome, then try again.');
+  return new LcError(`LeetCode: ${why(e, 'leetcode')}\n${TODO[e.kind]}`);
 }
 
+const ask = (method: string, url: string, headers: Record<string, string>, body?: unknown) => {
+  noSync();
+  return getJson(url, { method, headers: { 'user-agent': UA, 'content-type': 'application/json', ...headers }, body: body === undefined ? undefined : JSON.stringify(body) }, 30);
+};
+const http = (...a: Parameters<typeof ask>) => ask(...a).catch((e) => { throw lcTrouble(e, 'cookie' in a[2]); });
+
+/** GraphQL answers 200 even when LeetCode's own servers fail behind it: that is not "no such problem". */
+export function gqlData(j: any) {
+  const said = j?.errors?.[0]?.message;
+  if (!j?.data || (said && Object.values(j.data).every((v) => v == null))) throw lcTrouble(new SiteError(said ? `trouble on its side (${said})` : 'an empty answer', 'down'));
+  return j.data;
+}
 const gql = async (query: string, variables: Record<string, unknown>) =>
-  (await http('POST', 'https://leetcode.com/graphql', { Referer: 'https://leetcode.com/problemset/' }, { query, variables })).data;
+  gqlData(await http('POST', 'https://leetcode.com/graphql', { referer: 'https://leetcode.com/problemset/' }, { query, variables }));
 
 /** slug, number or problem URL -> slug. A number is looked up with LeetCode's public problem search. */
 export async function resolveSlug(ref: string): Promise<string> {
@@ -350,7 +363,7 @@ async function login() {
 
 const contestSlugs = new Map<string, string[]>(); // a contest's problem slugs, once read
 async function readContestProblems(contest: string): Promise<string[]> {
-  const info = await http('GET', `https://leetcode.com/contest/api/info/${contest}/`, { Referer: `https://leetcode.com/contest/${contest}/` });
+  const info = await http('GET', `https://leetcode.com/contest/api/info/${contest}/`, { referer: `https://leetcode.com/contest/${contest}/` });
   if (!Array.isArray(info?.questions)) fail('no problem list');
   return info.questions.map((q: { title_slug?: string }) => String(q.title_slug));
 }
@@ -385,18 +398,31 @@ async function judgeOnLeetCode(source: Source, endpoint: 'interpret_solution' | 
   if (contest) fail(`${contest} is live and this may be one of its problems: the gym sends no code to LeetCode for it until the contest ends. Submit it on leetcode.com yourself.`);
   const c = await login();
   const h = {
-    Cookie: `LEETCODE_SESSION=${c.LEETCODE_SESSION}; csrftoken=${c.csrftoken}`, 'x-csrftoken': c.csrftoken,
-    Referer: `https://leetcode.com/problems/${source.slug}/`, Origin: 'https://leetcode.com',
+    cookie: `LEETCODE_SESSION=${c.LEETCODE_SESSION}; csrftoken=${c.csrftoken}`, 'x-csrftoken': c.csrftoken,
+    referer: `https://leetcode.com/problems/${source.slug}/`, origin: 'https://leetcode.com',
   };
   const start = await http('POST', `https://leetcode.com/problems/${source.slug}/${endpoint}/`, h, { lang: 'cpp', question_id: source.questionId, ...body });
-  const id = start.interpret_id ?? start.submission_id;
-  if (!id) fail('LeetCode did not take the code: try again in a minute.');
-  for (let i = 0; i < 90; i++) {
-    await new Promise((ok) => setTimeout(ok, 1000));
-    const r = await http('GET', `https://leetcode.com/submissions/detail/${id}/check/`, h);
-    if (r.state === 'SUCCESS') return { ...r, id: String(id) };
+  const id = start?.interpret_id ?? start?.submission_id;
+  if (!id) fail(`LeetCode: it did not take the code${start?.error ? ` ("${String(start.error).slice(0, 200)}")` : ''}\nTry again in a minute.`);
+  const r = await waitForVerdict(() => ask('GET', `https://leetcode.com/submissions/detail/${id}/check/`, h));
+  return { ...r, id: String(id) };
+}
+
+/** Asks for the verdict once a second, for 90 seconds. One failed answer is no verdict, so it asks on; five in a row end it. */
+export async function waitForVerdict(check: () => Promise<any>, pause = 1000): Promise<any> {
+  let failed = 0, last = 'none in 90 seconds';
+  for (let i = 0; i < 90 && failed < 5; i++) {
+    await new Promise((ok) => setTimeout(ok, pause));
+    try {
+      const r = await check();
+      if (r?.state === 'SUCCESS') return r;
+      failed = 0;
+    } catch (e) {
+      failed++;
+      last = why(e, 'leetcode');
+    }
   }
-  return fail('LeetCode did not finish judging within 90 seconds: look at the problem on leetcode.com.');
+  return fail(`LeetCode: no verdict came (${last})\nIt did take your code: look at your submissions on leetcode.com before you send it again.`);
 }
 
 /** LeetCode's Run on one custom input: its own expected answer, and what his code printed there. */
@@ -426,7 +452,7 @@ export async function lcSubmit(source: Source, code: string): Promise<LcVerdict>
   const r = await judgeOnLeetCode(source, 'submit', { typed_code: lcWrap(code) });
   const map: Record<number, [LcVerdict['verdict'], string?]> = { 10: ['AC'], 11: ['WA'], 12: ['RE', 'memory limit exceeded'], 13: ['RE', 'output limit exceeded'], 14: ['TLE'], 15: ['RE'], 20: ['CE'] };
   const v = map[r.status_code];
-  if (!v) fail(`LeetCode could not judge it ("${r.status_msg ?? 'unknown'}"): try Submit again.`);
+  if (!v) fail(`LeetCode: it could not judge the code ("${r.status_msg ?? 'unknown'}")\nTry Submit again.`);
   const num = (x: unknown) => (typeof x === 'number' ? Math.round(x * 100) / 100 : undefined);
   const str = (x: unknown) => (typeof x === 'string' && x !== '' ? x : undefined);
   return {

@@ -1,0 +1,14 @@
+{
+ "data": {
+  "siteAnnouncements": [
+   {
+    "title": "Rewind'26",
+    "content": "<div id=\"rewind26\" />"
+   },
+   {
+    "title": "SiteMaintenance_NotStart",
+    "content": "<div id=\"lc_sitewide_announcement\" role=\"status\">\r\n  <p>🚧 LeetCode will undergo scheduled maintenance on <strong>December 16, 2026, at 22:00 UTC</strong> for about 30 minutes. Thanks for your understanding!</p>\r\n</div>\r\n\r\n<style>\r\n#lc_sitewide_announcement>p {\r\n  display: block;\r\n  margin: 0 auto;\r\n  }\n</style>"
+   }
+  ]
+ }
+}
