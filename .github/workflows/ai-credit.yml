@@ -1,0 +1,49 @@
+# Replies to a pull request whose commits credit an AI tool as co-author, and fails its check until they do not.
+# It only reads the commit messages through GitHub's API: the pull request's code is never checked out or run.
+name: No AI co-author
+on:
+  pull_request_target:
+    types: [opened, reopened, synchronize]
+permissions:
+  contents: read
+  pull-requests: write
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      PR: ${{ github.event.pull_request.number }}
+    steps:
+      - name: Look for AI co-authors in the commits
+        run: |
+          set -euo pipefail
+          found=$(gh api --paginate "repos/$GH_REPO/pulls/$PR/commits" --jq '.[]
+            | select(.commit.message | test("(^|\\n)co-authored-by:[^\\n]*(@anthropic\\.com|@openai\\.com|cursoragent@cursor\\.com|copilot)"; "i"))
+            | "- `" + .sha[0:7] + "`"')
+          if [ -z "$found" ]; then echo "No AI co-author."; exit 0; fi
+          marker='<!-- ai-credit -->'
+          said=$(gh api --paginate "repos/$GH_REPO/issues/$PR/comments" --jq ".[] | select(.user.login == \"github-actions[bot]\" and (.body | contains(\"$marker\"))) | .id")
+          if [ -z "$said" ]; then
+            cat > reply.md <<'REPLY'
+          Thanks for the pull request! Using Claude or another AI tool is fine here, but please do not credit it as a co-author: GitHub then lists it as a contributor. Commits with such a line:
+
+          REPLY
+            echo "$found" >> reply.md
+            cat >> reply.md <<'REPLY'
+
+          To remove the line, run this on your branch. This pull request updates itself, so you do not need a new one:
+
+          ```bash
+          git fetch https://github.com/justutsav/dsa-gym-starter main
+          git rebase FETCH_HEAD --exec 'git log -1 --format=%B | grep -viE "^co-authored-by:.*(@anthropic\.com|@openai\.com|cursoragent@cursor\.com|copilot)" | git commit --amend -F -'
+          git push --force-with-lease
+          ```
+
+          To stop Claude Code from adding it, see [CONTRIBUTING.md](https://github.com/justutsav/dsa-gym-starter/blob/main/CONTRIBUTING.md).
+          REPLY
+            echo "$marker" >> reply.md
+            gh pr comment "$PR" --body-file reply.md
+          fi
+          echo "::error::These commits credit an AI tool as co-author: $(echo $found)"
+          exit 1
