@@ -14,15 +14,17 @@ export interface Problem {
   meta: { id: string; title: string; topics: string[]; level: number; timeLimitMs: number; memoryLimitMb: number; why: string; targets?: string[];
     source?: { num: string; difficulty: string; url: string; fn?: { params: { name: string }[] } };
     origin?: { site: string; url: string; group: string } };
-  statement: string; samples: Sample[]; code: string; openedAt: string | null; solved: boolean; solutionViewed: boolean;
+  statement: string; samples: Sample[]; openedAt: string | null; solved: boolean; solutionViewed: boolean;
   hasApproach: boolean; hintLevel: number;
   submissions: SubmissionRow[];
+  lang: Lang; code: string; codes: Record<Lang, string>; // code: the editor's text in `lang`
 }
+export type Lang = 'cpp' | 'java';
 export type PanelTab = 'statement' | 'submissions' | 'approach';
 
 const esc = (s: string) => s.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]!);
-/** C++ as a fenced block for the kit's Markdown (highlighted, never wrapped). ~~~~ so a ``` inside the code cannot end it. */
-const fence = (code: string) => `~~~~cpp\n${code.replace(/\n$/, '')}\n~~~~`;
+/** Code as a fenced block for the kit's Markdown (highlighted, never wrapped). ~~~~ so a ``` inside the code cannot end it. */
+const fence = (code: string, lang: Lang) => `~~~~${lang}\n${code.replace(/\n$/, '')}\n~~~~`;
 
 /** The statement as the design draws it: "## Input Format" becomes "Input", a constraint written only in symbols becomes a
  *  one-line code chip (one with words stays a prose line), and "## Explanation" is cut off to sit in a fold after the examples. */
@@ -83,21 +85,21 @@ function Statement({ p }: { p: Problem }) {
   );
 }
 
-function Submissions({ p, onRestore }: { p: Problem; onRestore(code: string): void }) {
-  const [open, setOpen] = useState<{ n: number; code: string } | null>(null);
+function Submissions({ p, onRestore }: { p: Problem; onRestore(code: string, lang: Lang): void }) {
+  const [open, setOpen] = useState<{ n: number; code: string; lang: Lang } | null>(null);
   const [failed, setFailed] = useState<number | null>(null);
   useEffect(() => setOpen(null), [p.meta.id]);
   const show = (n: number) => {
     if (open?.n === n) return setOpen(null);
     setFailed(null);
-    api<{ code: string }>('GET', `submission/${n}`).then((d) => setOpen({ n, code: d.code }), () => setFailed(n));
+    api<{ code: string; lang: Lang }>('GET', `submission/${n}`).then((d) => setOpen({ n, code: d.code, lang: d.lang }), () => setFailed(n));
   };
-  const restore = async (code: string, n: number) => {
+  const restore = async (code: string, lang: Lang, n: number) => {
     const ok = await confirmDialog({
       title: `Restore submission #${n}?`, icon: Undo2, confirmLabel: 'Replace code',
       body: 'The code in the editor is replaced with this submission.',
     });
-    if (ok) onRestore(code);
+    if (ok) onRestore(code, lang);
   };
   const review = (n: number) => api('POST', 'coach/review', { n }).then(
     () => toast({ tone: 'info', message: <>Coach asked to review <b>#{n}</b></> }),
@@ -123,10 +125,10 @@ function Submissions({ p, onRestore }: { p: Problem; onRestore(code: string): vo
           {open?.n === s.n && (
             <div className="sub-code">
               <div className="sub-actions">
-                <Button size="sm" icon={Undo2} onClick={() => void restore(open.code, s.n)}>Restore to editor</Button>
+                <Button size="sm" icon={Undo2} onClick={() => void restore(open.code, open.lang, s.n)}>Restore to editor</Button>
                 <Button size="sm" variant="ghost" icon={ScanSearch} onClick={() => void review(s.n)}>Ask for review</Button>
               </div>
-              <Markdown text={fence(open.code)} />
+              <Markdown text={fence(open.code, open.lang)} />
             </div>
           )}
         </div>
@@ -232,7 +234,7 @@ function Solution({ p, onUnlocked }: { p: Problem; onUnlocked(): void }) {
   return (
     <div className="solution">
       <div className="nudges-head"><b>Solution</b>{p.solutionViewed && !p.solved && <Verdict v="studied">Studied</Verdict>}</div>
-      <Markdown text={fence(data.solution)} />
+      <Markdown text={fence(data.solution, 'cpp')} />
       {data.targets?.length > 0 && (
         <div className="targets" aria-label="What the hidden tests aim at">
           <span className="field-label">Tests aim at</span>
@@ -246,7 +248,7 @@ function Solution({ p, onUnlocked }: { p: Problem; onUnlocked(): void }) {
 
 export function ProblemPanel({ p, tab, onTab, cost, hidden, onHide, onRestore, onHint, onUnlocked }: {
   p: Problem; tab: PanelTab; onTab(t: PanelTab): void; cost: number; hidden: boolean; onHide(): void;
-  onRestore(code: string): void; onHint(): void; onUnlocked(): void;
+  onRestore(code: string, lang: Lang): void; onHint(): void; onUnlocked(): void;
 }) {
   return (
     <section className="problem panel" aria-label="Problem" hidden={hidden}>

@@ -11,7 +11,7 @@ import { BuildError, buildProblem, newProblem } from './problems';
 import { formatStats, loadStats } from './stats';
 import {
   GYM_DIR, Mistake, P, PROBLEM_ID, allTopics, appendJsonl, isoLocal, loadCoachState, loadConfig, loadMeta,
-  loadEvents, loadMistakes, loadState, loadSubmissions, loadTaxonomy, logEvent, readCode, saveCoachState, writeJson,
+  Lang, codeLang, loadEvents, loadMistakes, loadState, loadSubmissions, loadTaxonomy, logEvent, readCode, saveCoachState, writeJson,
 } from './store';
 
 class UsageError extends Error {}
@@ -124,8 +124,8 @@ function contextLines(input: Record<string, unknown> = {}): string[] {
 }
 
 /** Compiles `code` and runs it on `input` under the judge's limits (a problem's own, when given); prints what it printed. */
-async function runAndPrint(code: string, input: string, noCompile: string, meta?: { timeLimitMs?: number; memoryLimitMb?: number }) {
-  const c = compile(code);
+async function runAndPrint(code: string, input: string, noCompile: string, meta?: { timeLimitMs?: number; memoryLimitMb?: number }, lang: Lang = 'cpp') {
+  const c = compile(code, 'release', lang);
   for (const d of c.diagnostics) console.error(d.text);
   if (!c.ok) {
     console.error(c.stderr);
@@ -257,6 +257,8 @@ const commands: Record<string, (argv: string[]) => Promise<void> | void> = {
         }
         const first = failing.find((t) => t.name === s.firstFail);
         if (first?.got !== undefined) console.log(`His output on ${first.name}: ${JSON.stringify(first.got.slice(0, 600))}`);
+        // a Java crash has no sanitizer report: its exception and stack trace (with the line) are here
+        if (first?.status === 're' && first.stderr?.trim()) console.log(`His program's stderr on ${first.name}:\n${first.stderr.trim().split('\n').slice(0, 8).map((l) => '  ' + l).join('\n')}`);
       }
       if (d.sanitizer) console.log(`Sanitizer report:\n${d.sanitizer.split('\n').map((l) => '  ' + l).join('\n')}`);
     }
@@ -267,7 +269,7 @@ const commands: Record<string, (argv: string[]) => Promise<void> | void> = {
     if (pos.length !== 1 || !flags.input) usage('usage: gym run <problem> --input <file|->');
     const meta = loadMeta(pos[0]);
     const input = flags.input === '-' ? fs.readFileSync(0, 'utf8') : fs.readFileSync(path.resolve(flags.input), 'utf8');
-    if (meta.checker !== 'leetcode') return runAndPrint(readCode(meta.id), input, 'his code does not compile', meta);
+    if (meta.checker !== 'leetcode') return runAndPrint(readCode(meta.id), input, 'his code does not compile', meta, codeLang(meta.id));
     // a LeetCode class Solution: the app's generated main() runs it; his prints and the answer are shown apart
     const c = compile(lcProgram(meta, readCode(meta.id)));
     if (!c.ok) {

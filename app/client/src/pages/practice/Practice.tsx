@@ -6,12 +6,13 @@ import { api } from '../../api';
 import type { Boot } from '../../App';
 import { usePane } from '../../shell/layout';
 import { ViewHeader } from '../../shell/ViewHeader';
-import { BlockError, Button, Chip, EmptyState, IconButton, Keys, LcMark, Level, Skeleton, toast, topicName } from '../../ui';
-import { ArrowRight, Clock, Dumbbell, ExternalLink, Eye, FileCode, ListChecks, PanelLeftOpen, Play, Send } from '../../ui/icons';
+import { BlockError, Button, Chip, EmptyState, IconButton, Keys, LcMark, Level, Menu, Skeleton, toast, topicName } from '../../ui';
+import { ArrowRight, Bug, Check, Clock, Dumbbell, ExternalLink, Eye, FileCode, ListChecks, PanelLeftOpen, Play, Send } from '../../ui/icons';
 import { Divider } from '../../util';
 import { Console, type ConsoleTab, type Result, type Reveal } from './Console';
-import { Editor, type EditorHandle } from './Editor';
-import { type PanelTab, type Problem, ProblemPanel } from './ProblemPanel';
+import { DebugPane, type Debug, type DebugState, type DebugVar } from './DebugPane';
+import { DEBUG_KEYS, Editor, type DebugKey, type EditorHandle } from './Editor';
+import { type Lang, type PanelTab, type Problem, ProblemPanel } from './ProblemPanel';
 import { SaveToNotes } from './SaveToNotes';
 import './practice.css';
 
@@ -27,9 +28,11 @@ interface Props {
 }
 
 type SaveState = 'saved' | 'dirty' | 'error';
-const putCode = (id: string, code: string, keepalive = false) =>
-  fetch(`/api/code/${id}`, { method: 'PUT', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ code }), keepalive })
+const putCode = (id: string, code: string, lang: Lang, keepalive = false) =>
+  fetch(`/api/code/${id}`, { method: 'PUT', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ code, lang }), keepalive })
     .then((r) => { if (!r.ok) throw new Error(`HTTP ${r.status}`); });
+// a data refresh keeps the editor's own text and language
+const keepCode = (old: Problem | null, d: Problem) => (old && old.meta.id === d.meta.id ? { ...d, lang: old.lang, code: old.code, codes: old.codes } : old);
 const seconds = (ms: number) => `${Number((ms / 1000).toFixed(2))} s`;
 
 export function Practice({ boot, problemId, visible, dataVersion, onOpened, onChanged, onOpen, onBrowse }: Props) {
@@ -45,6 +48,8 @@ export function Practice({ boot, problemId, visible, dataVersion, onOpened, onCh
   const [consoleTab, setConsoleTab] = useState<ConsoleTab>('tests');
   const [custom, setCustom] = useState('');
   const [saved, setSaved] = useState<SaveState>('saved');
+  const [bps, setBps] = useState<Record<string, number[]>>({}); // breakpoint lines per problem and language
+  const [debug, setDebug] = useState<Debug>({ state: null, running: false, error: '', compileOutput: '', input: '' });
   // null = the design's default size (CSS); a number once he drags
   const [problemW, setProblemW] = usePane<number | null>('practice.problemW', null);
   const [problemOpen, setProblemOpen] = usePane('practice.problemOpen', true); // false: the panel is a rail with one button
@@ -68,15 +73,17 @@ export function Practice({ boot, problemId, visible, dataVersion, onOpened, onCh
   const consoleRef = useRef<HTMLDivElement>(null);
   const editor = useRef<EditorHandle>(null);
   const saveTimer = useRef<number | undefined>(undefined);
-  const pending = useRef<{ id: string; code: string } | null>(null); // typed but not yet saved
+  const pending = useRef<{ id: string; code: string; lang: Lang } | null>(null); // typed but not yet saved
   const idRef = useRef<string | null>(null);
+  const langRef = useRef<Lang>('cpp');
+  langRef.current = p?.lang ?? 'cpp';
 
   const flush = useCallback((keepalive = false) => {
     window.clearTimeout(saveTimer.current);
     const job = pending.current;
     if (!job) return;
     pending.current = null;
-    putCode(job.id, job.code, keepalive).then(
+    putCode(job.id, job.code, job.lang, keepalive).then(
       () => { if (idRef.current === job.id && !pending.current) setSaved('saved'); },
       (e) => {
         // kept for the next save: typed while the server restarts for an update, it goes out with the reload's pagehide flush
@@ -107,6 +114,7 @@ export function Practice({ boot, problemId, visible, dataVersion, onOpened, onCh
       setReveal(null);
       setError('');
       setTab('statement');
+      endDebug();
       setSaved('saved');
       onOpened(d.openedAt);
     }, (e) => { if (!stale) setLoadError(e.message); });
@@ -118,17 +126,29 @@ export function Practice({ boot, problemId, visible, dataVersion, onOpened, onCh
   // coach notes and other data changes: refresh everything except the code
   useEffect(() => {
     if (!idRef.current || !dataVersion) return;
-    api<Problem>('GET', `problem/${idRef.current}`).then((d) => setP((old) => (old && old.meta.id === d.meta.id ? { ...d, code: old.code } : old)), () => {});
+    api<Problem>('GET', `problem/${idRef.current}`).then((d) => setP((old) => keepCode(old, d)), () => {});
   }, [dataVersion]);
 
   const onChange = useCallback((code: string) => {
     const id = idRef.current;
     if (!id) return;
-    pending.current = { id, code };
+    pending.current = { id, code, lang: langRef.current };
     setSaved('dirty');
     window.clearTimeout(saveTimer.current);
     saveTimer.current = window.setTimeout(() => flush(), 500);
   }, [flush]);
+
+  // C++ and Java each keep their own file; `code` given (a restore): the editor gets it, saved in `lang`
+  const switchLang = useCallback((lang: Lang, code?: string) => {
+    if (!p || !idRef.current) return;
+    flush();
+    const codes = { ...p.codes, [p.lang]: editor.current?.getValue() ?? p.code };
+    if (code !== undefined) codes[lang] = code;
+    langRef.current = lang;
+    setP({ ...p, lang, codes, code: codes[lang] });
+    setResult(null);
+    if (code !== undefined) onChange(code);
+  }, [p, flush, onChange]);
 
   const judge = useCallback((kind: 'run' | 'submit') => {
     const id = idRef.current;
@@ -140,14 +160,15 @@ export function Practice({ boot, problemId, visible, dataVersion, onOpened, onCh
     setConsoleOpen(true); // a result nobody can see is no use
     setError('');
     setReveal(null);
-    const body = kind === 'run' ? { code, customInput: consoleTab === 'custom' ? custom : '' } : { code };
+    const lang = langRef.current;
+    const body = kind === 'run' ? { code, lang, customInput: consoleTab === 'custom' ? custom : '' } : { code, lang };
     api<Result>('POST', `${kind}/${id}`, body).then(
       (r) => {
         if (idRef.current !== id) return;
         setResult({ ...r, kind });
         setSaved('saved');
         if (kind === 'submit') {
-          api<Problem>('GET', `problem/${id}`).then((d) => setP((old) => (old && old.meta.id === id ? { ...d, code: old.code } : old)), () => {});
+          api<Problem>('GET', `problem/${id}`).then((d) => setP((old) => keepCode(old, d)), () => {});
           onChanged();
         }
       },
@@ -157,6 +178,80 @@ export function Practice({ boot, problemId, visible, dataVersion, onOpened, onCh
 
   const run = useCallback(() => judge('run'), [judge]);
   const submit = useCallback(() => judge('submit'), [judge]);
+
+  // ---- the debugger (shared/debug.ts on the server: gdb for C++, jdb for Java) ----
+  const docKey = p ? `${p.meta.id}:${p.lang}` : '';
+  const breakpoints = bps[docKey] ?? [];
+  const bpRef = useRef(breakpoints);
+  bpRef.current = breakpoints;
+  const debugRef = useRef(debug);
+  debugRef.current = debug;
+  const onBreakpoints = useCallback((lines: number[]) => setBps((b) => ({ ...b, [docKey]: lines })), [docKey]);
+  const failDebug = (e: Error) => setDebug((d) => ({ ...d, running: false, error: e.message }));
+  const endDebug = useCallback(() => {
+    if (debugRef.current.state?.status === 'paused' || debugRef.current.running) void api('POST', 'debug/stop').catch(() => {});
+    setDebug({ state: null, running: false, error: '', compileOutput: '', input: '' });
+  }, []);
+  const debugAction = useCallback((a: DebugKey | 'pause') => {
+    const id = idRef.current;
+    const d = debugRef.current;
+    if (!id || !editor.current) return;
+    if (a === 'pause') { if (d.running) void api('POST', 'debug/pause').catch(failDebug); return; }
+    if (a === 'stop') { endDebug(); return; }
+    const paused = d.state?.status === 'paused' && !d.running;
+    if (a === 'debug' || (a === 'continue' && !paused && !d.running)) {
+      if (d.running || paused || busy) return;
+      window.clearTimeout(saveTimer.current);
+      pending.current = null; // Debug saves the code itself
+      const useCustom = custom.trim() !== '';
+      const input = useCustom ? custom : p?.samples[0]?.input ?? '';
+      setDebug({ state: null, running: true, error: '', compileOutput: '', input: useCustom ? 'custom input' : p?.samples[0] ? p.samples[0].name : 'empty input' });
+      setConsoleOpen(true);
+      setConsoleTab('debug');
+      api<{ compiled: boolean; compileOutput?: string; state?: DebugState }>('POST', `debug/start/${id}`, { code: editor.current.getValue(), lang: langRef.current, input, breakpoints: bpRef.current }).then(
+        (r) => {
+          if (idRef.current !== id) return;
+          setSaved('saved');
+          setDebug((x) => ({ ...x, running: false, state: r.state ?? null, compileOutput: r.compiled ? '' : r.compileOutput ?? '' }));
+        },
+        failDebug,
+      );
+      return;
+    }
+    if (!paused) return;
+    setDebug((x) => ({ ...x, running: true, error: '' }));
+    api<DebugState>('POST', 'debug/step', { action: a, breakpoints: bpRef.current }).then(
+      (state) => setDebug((x) => ({ ...x, running: false, state })),
+      // a refused step (Step out of main(), say) leaves it paused where it was
+      (e) => setDebug((x) => ({ ...x, running: false, error: e.message })),
+    );
+  }, [busy, custom, p, endDebug, setConsoleOpen]);
+  const debugFrame = useCallback((level: number) => {
+    api<{ vars: DebugVar[] }>('POST', 'debug/frame', { frame: level }).then(
+      ({ vars }) => setDebug((x) => (x.state ? { ...x, state: { ...x.state, frame: level, vars, returned: undefined } } : x)),
+      failDebug,
+    );
+  }, []);
+  const debugEval = useCallback((expr: string) =>
+    api<{ value: string }>('POST', 'debug/eval', { expr, frame: debugRef.current.state?.frame ?? 0 }).then((r) => r.value), []);
+  const debugging = debug.running || debug.state?.status === 'paused';
+  const shown = debug.state?.status === 'paused' ? debug.state.frames[debug.state.frame] : undefined;
+  const debugLine = shown?.mine ? shown.line : null;
+
+  // the debugger's keys also work when the editor does not have focus
+  useEffect(() => {
+    if (!visible) return;
+    const onKey = (e: KeyboardEvent) => {
+      const hit = DEBUG_KEYS.find(([key, shift, ctrl]) => e.key === key && e.shiftKey === shift && (e.ctrlKey || e.metaKey) === ctrl);
+      if (!hit || (e.target as HTMLElement).closest('.editor-host, .xterm, dialog')) return;
+      e.preventDefault();
+      debugAction(hit[3]);
+    };
+    addEventListener('keydown', onKey);
+    return () => removeEventListener('keydown', onKey);
+  }, [visible, debugAction]);
+  // a session never outlives the page
+  useEffect(() => () => { if (debugRef.current.state?.status === 'paused' || debugRef.current.running) void api('POST', 'debug/stop').catch(() => {}); }, []);
 
   // Ctrl+Enter / Ctrl+Shift+Enter also work when the editor does not have focus
   useEffect(() => {
@@ -252,7 +347,7 @@ export function Practice({ boot, problemId, visible, dataVersion, onOpened, onCh
         )}
         {/* hidden, not unmounted: an opened nudge, an open submission and the scroll position are still there when it comes back */}
         <ProblemPanel p={p} tab={tab} onTab={setTab} cost={boot.settings.scoring?.hintPenalty?.[1] ?? 0} hidden={!problemOpen} onHide={() => setProblemOpen(false)}
-          onRestore={(code) => editor.current?.setValue(code)}
+          onRestore={(code, lang) => (lang === p.lang ? editor.current?.setValue(code) : switchLang(lang, code))}
           onHint={() => { setP({ ...p, hintLevel: Math.max(1, p.hintLevel) }); onChanged(); }}
           onUnlocked={() => { setP({ ...p, solutionViewed: true }); onChanged(); }} />
       </div>
@@ -262,24 +357,35 @@ export function Practice({ boot, problemId, visible, dataVersion, onOpened, onCh
           : consoleOpen && consoleH !== null ? { '--console-h': `${consoleH}px` } as React.CSSProperties : undefined}>
         <section className="editor panel" aria-label="Editor">
           <div className="editor-bar">
-            <FileCode aria-hidden="true" /><b>main.cpp</b>
+            <FileCode aria-hidden="true" />
+            {/* LeetCode problems are judged by a generated C++ main(): C++ only there */}
+            {meta.source ? <b>main.cpp</b> : (
+              <Menu label={p.lang === 'java' ? 'Main.java' : 'main.cpp'} variant="ghost" size="sm" tip="Language: C++ and Java each keep their own file" items={[
+                { label: 'C++', icon: p.lang === 'cpp' ? Check : undefined, note: 'main.cpp', disabled: !!busy || debugging, onSelect: () => p.lang !== 'cpp' && switchLang('cpp') },
+                { label: 'Java', icon: p.lang === 'java' ? Check : undefined, note: 'Main.java', disabled: !!busy || debugging, onSelect: () => p.lang !== 'java' && switchLang('java') },
+              ]} />
+            )}
             <span className={`saved is-${saved}`} role="status" data-tip={saved === 'error' ? 'Saving failed: it retries on the next change' : 'Saved as you type'}>
               <i className={`dot ${saved === 'saved' ? 'dot-ok' : saved === 'dirty' ? 'dot-dirty' : 'dot-off'}`} />
               {saved === 'saved' ? 'Saved' : saved === 'dirty' ? 'Unsaved' : 'Not saved'}
             </span>
             <span className="space" />
+            <Button icon={Bug} tipKbd="Shift+F9" tip="Debug: stops at your breakpoints (click the gutter to set one), on the custom input if it has text, else on the first sample"
+              busy={debug.running && !debug.state} disabled={!!busy || debugging} onClick={() => debugAction('debug')} data-action="debug">Debug</Button>
             <Button icon={Play} kbd="Ctrl+Enter" tipKbd="Ctrl+Enter" tip={meta.source ? 'Run the examples on this laptop' : 'Run on the samples'} busy={busy === 'run'} disabled={!!busy} onClick={run} data-action="run">Run</Button>
             <Button variant={next ? undefined : 'primary'} icon={Send} kbd="Ctrl+Shift+Enter" tipKbd="Ctrl+Shift+Enter" tip={meta.source ? 'Send to LeetCode. Your cout and printf lines are switched off in what is sent: keep them' : meta.origin ? `Check against the page's samples: the verdict is ${meta.origin.site}'s` : total ? `Judge on all ${total} tests` : 'Judge on every test'} busy={busy === 'submit'} disabled={!!busy} onClick={submit} data-action="submit">Submit</Button>
           </div>
           <div className="editor-wrap">
-            <Editor ref={editor} code={p.code} docKey={meta.id} diagnostics={result?.diagnostics ?? []} onChange={onChange} onRun={run} onSubmit={submit} />
+            <Editor ref={editor} code={p.code} lang={p.lang} docKey={`${meta.id}:${p.lang}`} diagnostics={result?.diagnostics ?? []} onChange={onChange} onRun={run} onSubmit={submit}
+              breakpoints={breakpoints} onBreakpoints={onBreakpoints} debugLine={debugLine} readOnly={debugging} onDebugKey={debugAction} />
           </div>
         </section>
         <Divider vertical={!side} label="Resize the console" onDrag={side ? dragSide : dragConsole} onDragTo={side ? undefined : dragConsoleTo} />
         <div className="console-slot" ref={consoleRef}>
           <Console result={result} busy={busy} error={error} reveal={reveal} revealCost={boot.settings.scoring?.revealPenalty ?? 5} samples={p.samples}
             open={consoleOpen} onOpen={setConsoleOpen} right={side} roomy={roomy} onRight={(r) => { setConsoleRight(r); if (r) setConsoleOpen(true); }} tab={consoleTab} onTab={setConsoleTab} custom={custom} onCustom={setCustom} onReveal={doReveal}
-            params={meta.source ? meta.source.fn?.params.map((x) => x.name) ?? [] : undefined} samplesOf={meta.origin?.site} />
+            params={meta.source ? meta.source.fn?.params.map((x) => x.name) ?? [] : undefined} samplesOf={meta.origin?.site}
+            debug={<DebugPane debug={debug} hasBreakpoints={breakpoints.length > 0} onAction={debugAction} onFrame={debugFrame} onEval={debugEval} />} />
           {/* Next sits at the console's bottom right, away from Run and Submit (he clicked Next for Run when it stood before
               Run, 2026-12-13). One chalk button on a screen: with a next problem to open, Submit hands the chalk over */}
           {next && (

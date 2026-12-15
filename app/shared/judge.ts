@@ -5,7 +5,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { lcMatch, splitAnswer } from './leetcode';
-import { APP_DIR, loadConfig, listTests, loadMeta, Verdict, Meta, TestCase } from './store';
+import { APP_DIR, loadConfig, listTests, loadMeta, Lang, SOURCE, Verdict, Meta, TestCase } from './store';
 
 // All language settings live here so another language can be added without a redesign.
 export const LANG = {
@@ -16,6 +16,7 @@ export const LANG = {
   sanitizeCompiler: () => (process.platform === 'darwin' ? '/usr/bin/clang++' : LANG.compiler()),
   release: ['-std=c++17', '-O2', '-Wall', '-Wextra', '-Wshadow'],
   sanitize: ['-std=c++17', '-O1', '-g', '-fsanitize=address,undefined', '-fno-omit-frame-pointer'],
+  debug: ['-std=c++17', '-O0', '-g'], // the debugger (shared/debug.ts): every line and variable kept
   pchHeader: 'bits/stdc++.h',
 };
 
@@ -32,6 +33,9 @@ export function homebrewGcc(): string | null {
 }
 const defaultCompiler = () => (process.platform === 'darwin' && homebrewGcc()) || 'g++';
 
+// Java: javac builds Main.class, runBinary starts it on the JVM (heap capped with -Xmx, not with an address-space limit).
+const JAVA = { compiler: 'javac', flags: ['-encoding', 'UTF-8', '-Xlint:all'] };
+
 const CACHE = path.join(process.env.XDG_CACHE_HOME || path.join(os.homedir(), '.cache'), 'dsa-gym');
 const ENV = { ...process.env, LC_ALL: 'C', LANG: 'C' }; // plain ASCII quotes in compiler messages
 
@@ -40,7 +44,7 @@ export interface Diagnostic {
   col: number;
   severity: 'warning' | 'error';
   message: string;
-  text: string; // "main.cpp:25:23: warning: …"
+  text: string; // "main.cpp:25:23: warning: …" (javac: "Main.java:25: warning: …")
 }
 
 export interface CompileResult {
@@ -89,26 +93,46 @@ function pchDir(): string | null {
   }
 }
 
-function parseDiagnostics(stderr: string): Diagnostic[] {
+function parseDiagnostics(stderr: string, lang: Lang = 'cpp'): Diagnostic[] {
   const out: Diagnostic[] = [];
-  const re = new RegExp(`^${LANG.source.replace('.', '\\.')}:(\\d+):(\\d+): (warning|error|fatal error): (.*)$`);
-  for (const text of stderr.split('\n')) {
+  const src = SOURCE[lang].replace('.', '\\.');
+  // javac prints no column: it is the caret two lines below the message
+  const re = lang === 'java'
+    ? new RegExp(`^${src}:(\\d+)():? (warning|error): (.*)$`)
+    : new RegExp(`^${src}:(\\d+):(\\d+): (warning|error|fatal error): (.*)$`);
+  const lines = stderr.split('\n');
+  lines.forEach((text, i) => {
     const m = re.exec(text);
     if (m) {
       out.push({
         line: Number(m[1]),
-        col: Number(m[2]),
+        col: m[2] ? Number(m[2]) : Math.max(1, (lines[i + 2] ?? '').indexOf('^') + 1),
         severity: m[3] === 'warning' ? 'warning' : 'error',
         message: m[4],
         text,
       });
     }
-  }
+  });
   return out;
 }
 
+/** Move a finished build into the cache. */
+function moveIntoPlace(work: string, dir: string) {
+  try {
+    fs.renameSync(work, dir);
+  } catch {
+    // the same code is in place already (compiled at the same time), or an older version left a half-built folder
+    if (fs.existsSync(path.join(dir, 'result.json'))) fs.rmSync(work, { recursive: true, force: true });
+    else {
+      fs.rmSync(dir, { recursive: true, force: true });
+      fs.renameSync(work, dir);
+    }
+  }
+}
+
 /** Compile `code`. Results are cached by a hash of the code, so Submit right after Run is instant. */
-export function compile(code: string, mode: 'release' | 'sanitize' = 'release'): CompileResult {
+export function compile(code: string, mode: 'release' | 'sanitize' | 'debug' = 'release', lang: Lang = 'cpp'): CompileResult {
+  if (lang === 'java') return compileJava(code, mode === 'debug');
   const t0 = Date.now();
   const flags = LANG[mode];
   const cxx = mode === 'sanitize' ? LANG.sanitizeCompiler() : LANG.compiler();
@@ -137,16 +161,36 @@ export function compile(code: string, mode: 'release' | 'sanitize' = 'release'):
   const stderr = r.stderr || String(r.error || '');
   const saved = { ok: r.status === 0, diagnostics: parseDiagnostics(stderr), stderr };
   fs.writeFileSync(path.join(work, 'result.json'), JSON.stringify(saved));
+  moveIntoPlace(work, dir);
+  return { ...saved, bin, cached: false, ms: Date.now() - t0 };
+}
+
+function compileJava(code: string, debug = false): CompileResult {
+  const t0 = Date.now();
+  const flags = debug ? [...JAVA.flags, '-g'] : JAVA.flags; // -g: local variables for the debugger
+  let version: string;
   try {
-    fs.renameSync(work, dir);
+    version = compilerVersion(JAVA.compiler);
   } catch {
-    // the same code is in place already (compiled at the same time), or an older version left a half-built folder
-    if (fs.existsSync(resultFile)) fs.rmSync(work, { recursive: true, force: true });
-    else {
-      fs.rmSync(dir, { recursive: true, force: true });
-      fs.renameSync(work, dir);
-    }
+    // thrown, not a compile error: a Submit on a computer without Java must not count as his wrong answer
+    throw new Error(`Java was not found. Install it with: ${process.platform === 'darwin' ? 'brew install --cask temurin' : 'sudo apt install openjdk-21-jdk'}`);
   }
+  const dir = path.join(CACHE, 'bin', sha([version, flags.join(' '), code].join('\0')));
+  const bin = path.join(dir, 'Main.class');
+  const resultFile = path.join(dir, 'result.json');
+  if (fs.existsSync(resultFile)) {
+    const saved = JSON.parse(fs.readFileSync(resultFile, 'utf8'));
+    return { ...saved, bin, cached: true, ms: Date.now() - t0 };
+  }
+  const work = `${dir}.${process.pid}.tmp`; // moved into place whole, as in compile()
+  fs.mkdirSync(work, { recursive: true });
+  fs.writeFileSync(path.join(work, SOURCE.java), code);
+  const r = spawnSync(JAVA.compiler, [...flags, SOURCE.java], { cwd: work, encoding: 'utf8', env: ENV, timeout: 60000 });
+  const stderr = r.stderr || String(r.error || '');
+  const ok = r.status === 0 && fs.existsSync(path.join(work, 'Main.class'));
+  const saved = { ok, diagnostics: parseDiagnostics(stderr, 'java'), stderr: ok || stderr ? stderr : 'Main.java must declare: public class Main' };
+  fs.writeFileSync(path.join(work, 'result.json'), JSON.stringify(saved));
+  moveIntoPlace(work, dir);
   return { ...saved, bin, cached: false, ms: Date.now() - t0 };
 }
 
@@ -168,7 +212,7 @@ export interface Limits {
 }
 
 let bwrapOk: boolean | null = null;
-function haveBwrap(): boolean {
+export function haveBwrap(): boolean {
   if (bwrapOk === null) {
     const r = spawnSync('bwrap', ['--ro-bind', '/', '/', '--unshare-net', '--die-with-parent', 'true']);
     bwrapOk = r.status === 0;
@@ -176,7 +220,7 @@ function haveBwrap(): boolean {
   return bwrapOk;
 }
 
-/** Run a binary in a fresh temp dir with stdin from `input`, under time, memory and output limits. */
+/** Run a binary (or a Java Main.class) in a fresh temp dir with stdin from `input`, under time, memory and output limits. */
 export function runBinary(bin: string, input: string | Buffer, limits: Limits, env?: NodeJS.ProcessEnv): Promise<RunResult> {
   const work = fs.mkdtempSync(path.join(os.tmpdir(), 'gym-run-'));
   const cmd: string[] = [];
@@ -188,10 +232,15 @@ export function runBinary(bin: string, input: string | Buffer, limits: Limits, e
     const writable = `(subpath ${JSON.stringify(fs.realpathSync(work))}) (literal "/dev/null")`;
     cmd.push('/usr/bin/sandbox-exec', '-p', `(version 1)(allow default)(deny network*)(deny file-write* (require-not (require-any ${writable})))`);
   }
-  // shortcut: macOS has no prlimit and does not enforce an address-space limit, so a Mac judges without the memory
-  // limit; upgrade to a peak-memory check (wait4's ru_maxrss) if memory limits matter on a Mac
-  if (limits.memoryLimitMb && process.platform !== 'darwin') cmd.push('prlimit', `--as=${limits.memoryLimitMb * 1024 * 1024}`, '--');
-  cmd.push(bin);
+  if (bin.endsWith('.class')) {
+    // the JVM reserves far more address space than it uses, so the heap cap replaces prlimit --as
+    cmd.push('java', '-XX:-UsePerfData', '-Xss256m', ...(limits.memoryLimitMb ? [`-Xmx${limits.memoryLimitMb}m`] : []), '-cp', path.dirname(bin), 'Main');
+  } else {
+    // shortcut: macOS has no prlimit and does not enforce an address-space limit, so a Mac judges C++ without the memory
+    // limit; upgrade to a peak-memory check (wait4's ru_maxrss) if memory limits matter on a Mac
+    if (limits.memoryLimitMb && process.platform !== 'darwin') cmd.push('prlimit', `--as=${limits.memoryLimitMb * 1024 * 1024}`, '--');
+    cmd.push(bin);
+  }
 
   return new Promise((resolve) => {
     const t0 = process.hrtime.bigint();
@@ -367,14 +416,14 @@ export async function sanitizerReport(code: string, input: string): Promise<stri
  * Judge `code` against a problem. `which` = 'samples' (Run) or 'all' (Submit).
  * After a WA or RE it keeps going so "passed k of n" is real; it stops at the first TLE.
  */
-export async function judge(problemId: string, code: string, which: 'samples' | 'all'): Promise<JudgeResult> {
+export async function judge(problemId: string, code: string, which: 'samples' | 'all', lang: Lang = 'cpp'): Promise<JudgeResult> {
   const meta = loadMeta(problemId);
   const tests = listTests(problemId).filter((t) => which === 'all' || t.sample);
-  return judgeTests(meta, code, tests);
+  return judgeTests(meta, code, tests, lang);
 }
 
-export async function judgeTests(meta: Meta, code: string, tests: TestCase[]): Promise<JudgeResult> {
-  const c = compile(code);
+export async function judgeTests(meta: Meta, code: string, tests: TestCase[], lang: Lang = 'cpp'): Promise<JudgeResult> {
+  const c = compile(code, 'release', lang);
   const res: JudgeResult = {
     verdict: 'CE',
     compiled: c.ok,
@@ -402,7 +451,8 @@ export async function judgeTests(meta: Meta, code: string, tests: TestCase[]): P
     res.maxTimeMs = Math.max(res.maxTimeMs, r.timeMs);
     if (r.status === 'pass') res.passed++;
     else if (!res.firstFail) res.firstFail = t.name;
-    if (r.status === 're' && res.sanitizer === undefined && r.detail !== 'output limit exceeded') {
+    // Java needs no sanitizer: its exception and stack trace are already in stderr
+    if (r.status === 're' && lang === 'cpp' && res.sanitizer === undefined && r.detail !== 'output limit exceeded') {
       res.sanitizer = (await sanitizerReport(code, input)) ?? '';
     }
     if (r.status === 'tle') stopped = true;

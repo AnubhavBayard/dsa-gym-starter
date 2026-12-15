@@ -14,11 +14,15 @@ export const P = {
   chats: (...p: string[]) => path.join(GYM_DIR, 'chats', ...p),
   problems: () => path.join(GYM_DIR, 'problems'),
   problem: (id: string) => path.join(GYM_DIR, 'problems', id),
-  workspace: (id: string) => path.join(GYM_DIR, 'workspace', id, 'main.cpp'),
+  workspace: (id: string, lang: Lang = 'cpp') => path.join(GYM_DIR, 'workspace', id, SOURCE[lang]),
   data: (...p: string[]) => path.join(GYM_DIR, 'data', ...p),
 };
 
 // ---- types -----------------------------------------------------------------
+
+export type Lang = 'cpp' | 'java';
+export const SOURCE: Record<Lang, string> = { cpp: 'main.cpp', java: 'Main.java' };
+export const asLang = (x: unknown): Lang => (x === 'java' ? 'java' : 'cpp');
 
 export type Verdict = 'AC' | 'WA' | 'TLE' | 'RE' | 'CE';
 
@@ -337,10 +341,27 @@ int main() {
 }
 `;
 
-export function readCode(id: string): string {
+export const JAVA_STARTER_CODE = `import java.util.*;
+import java.io.*;
+
+public class Main {
+    public static void main(String[] args) throws IOException {
+
+    }
+}
+`;
+
+const mtime = (f: string) => fs.statSync(f, { throwIfNoEntry: false })?.mtimeMs ?? -1;
+
+/** The language he last saved code in for this problem (C++ when he has none). */
+export function codeLang(id: string): Lang {
+  return mtime(P.workspace(id, 'java')) > mtime(P.workspace(id, 'cpp')) ? 'java' : 'cpp';
+}
+
+export function readCode(id: string, lang: Lang = codeLang(id)): string {
   try {
-    return fs.readFileSync(P.workspace(id), 'utf8');
+    return fs.readFileSync(P.workspace(id, lang), 'utf8');
   } catch {
-    return STARTER_CODE;
+    return lang === 'java' ? JAVA_STARTER_CODE : STARTER_CODE;
   }
 }

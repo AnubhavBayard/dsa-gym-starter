@@ -18,7 +18,7 @@ export interface Result {
   lc?: { runtime?: string; runtimePercentile?: number }; // an accepted LeetCode Submit
 }
 export interface Reveal { name: string; status: string; detail?: string; input: string; expected: string; got: string; sanitizer?: string }
-export type ConsoleTab = 'tests' | 'custom';
+export type ConsoleTab = 'tests' | 'custom' | 'debug';
 
 const STATUS: Record<string, string> = { pass: 'passed', wa: 'wrong answer', tle: 'time limit', re: 'runtime error', skipped: 'not run' };
 const MARK = { pass: Check, wa: X, tle: AlarmClock, re: TriangleAlert, skipped: Minus } as Record<string, typeof Check>;
@@ -70,9 +70,10 @@ interface Props {
   custom: string; onCustom(text: string): void; onReveal(): void;
   samplesOf?: string; // a problem from another site (its name): the gym has that page's samples only, so Submit is no verdict
   params?: string[]; // a LeetCode problem: its parameter names (inputs read `name = value`; Run is local, Submit goes to LeetCode)
+  debug: React.ReactNode; // the Debug tab (DebugPane)
 }
 
-export function Console({ result, busy, error, reveal, revealCost, samples, open, onOpen, right, roomy, onRight, tab, onTab, custom, onCustom, onReveal, params, samplesOf }: Props) {
+export function Console({ result, busy, error, reveal, revealCost, samples, open, onOpen, right, roomy, onRight, tab, onTab, custom, onCustom, onReveal, params, samplesOf, debug }: Props) {
   const tests = result?.compiled ? result.tests : [];
   const failing = tests.find((t) => t.status !== 'pass');
   const [sel, setSel] = useState<string | null>(null);
@@ -120,7 +121,7 @@ export function Console({ result, busy, error, reveal, revealCost, samples, open
     );
   }
 
-  const body = open && !!(result || busy || error || tab === 'custom'); // before the first run the console is its band
+  const body = open && !!(result || busy || error || tab === 'custom' || tab === 'debug'); // before the first run the console is its band
   return (
     <section className={`console panel ${body ? '' : 'console-bar'}`} aria-label="Console">
       <div className={`vband vband-${bandTone}`} role="status">
@@ -150,6 +151,7 @@ export function Console({ result, busy, error, reveal, revealCost, samples, open
             <div className="seg" role="tablist" aria-label="Console">
               <button type="button" role="tab" aria-selected={tab === 'tests'} className={tab === 'tests' ? 'is-on' : ''} onClick={() => onTab('tests')}>Tests</button>
               <button type="button" role="tab" aria-selected={tab === 'custom'} className={tab === 'custom' ? 'is-on' : ''} onClick={() => onTab('custom')}>Custom input</button>
+              <button type="button" role="tab" aria-selected={tab === 'debug'} className={tab === 'debug' ? 'is-on' : ''} onClick={() => onTab('debug')}>Debug</button>
             </div>
             {tab === 'tests' && tests.length > 0 && (
               <div className="tchips" aria-label="Test results">
@@ -165,7 +167,7 @@ export function Console({ result, busy, error, reveal, revealCost, samples, open
               </div>
             )}
           </div>
-          {tab === 'custom' ? (
+          {tab === 'debug' ? debug : tab === 'custom' ? (
             <div className={`io ${result?.custom?.expected !== undefined ? 'io-3' : 'io-2'}`}>
               <div>
                 <label className="io-label" htmlFor="custom-input">Input · runs with Run{params ? ' · LeetCode answers it too' : ''}</label>

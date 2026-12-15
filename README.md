@@ -1,6 +1,6 @@
 # DSA Gym
 
-A local practice app for DSA in C++: a problem panel, an editor, a local judge with Run and Submit,
+A local practice app for DSA in C++ or Java: a problem panel, an editor, a local judge with Run and Submit,
 a coach (an AI agent you chat with, or use in its terminal), your own notes as a graph, a dashboard of heatmaps, and the
 coach's notebook about you. Single user, runs on your laptop only.
 
@@ -42,6 +42,8 @@ Open a terminal (Ctrl+Alt+T) and paste one block at a time.
 sudo apt update
 sudo apt install -y git curl build-essential python3 python3-secretstorage python3-cryptography bubblewrap
 ```
+
+Optional: `sudo apt install -y openjdk-21-jdk` to solve in Java, and `sudo apt install -y gdb` to debug C++ step by step.
 
 **2. Node.js 20** (through nvm):
 
@@ -150,6 +152,8 @@ Run the commands Homebrew prints under "Next steps" (they add `brew` to your PAT
 brew install gcc
 ```
 
+Optional: `brew install --cask temurin` to solve in Java (written for the Mac, not tested on one yet).
+
 **3. Node.js 20** (through nvm):
 
 ```bash
@@ -246,6 +250,14 @@ When a new version is out, the app shows a card. Install moves this folder to th
 then a build) and the app restarts on its own. A folder with your own changes is left alone: update it by hand.
 
 The phone app shows the same card: on Android, Install opens the new `.apk`; on an iPhone it opens the release page.
+
+## C++ or Java
+
+Choose the language beside the file name in the editor: `main.cpp` or `Main.java`. Run, Submit and the hidden tests work
+the same for both. In Java, your code must declare `public class Main`. LeetCode problems run in C++ only.
+
+**Debug** stops at your breakpoints and shows your variables, with gdb for C++ and jdb (part of the JDK) for Java. It works
+on Linux and on Windows through WSL, not on a Mac.
 
 ## LeetCode problems
 

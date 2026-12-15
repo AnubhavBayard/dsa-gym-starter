@@ -5,13 +5,17 @@ import { parseNotes } from './notes';
 import { JudgeResult, TestResult, compile, enqueue, judge, judgeTests, runOneTest } from './judge';
 import { LcVerdict, lcCompileText, lcMatch, lcProgram, lcRun, lcSubmit, lcWrap, notBuilt, unsupported } from './leetcode';
 import {
-  GYM_DIR, P, Submission, State, isoLocal, listTests, loadEvents, loadMeta, loadState, loadSubmissions,
+  GYM_DIR, Lang, P, Submission, State, codeLang, isoLocal, listTests, loadEvents, loadMeta, loadState, loadSubmissions,
   logEvent, appendJsonl, saveState, writeFileAtomic, writeJson, readJson,
 } from './store';
 
-export function saveCode(id: string, code: string): void {
-  loadMeta(id); // validates the id
-  writeFileAtomic(P.workspace(id), code);
+export function saveCode(id: string, code: string, lang: Lang = 'cpp'): void {
+  const meta = loadMeta(id); // validates the id
+  if (lang === 'java' && meta.checker === 'leetcode') throw new Error('LeetCode problems run in C++ only');
+  writeFileAtomic(P.workspace(id, lang), code);
+  const state = loadState();
+  const codePath = path.relative(GYM_DIR, P.workspace(id, lang));
+  if (state.currentProblem === id && state.codePath !== codePath) saveState({ ...state, codePath }); // the coach reads this file
 }
 
 /** When he first opened this problem (the timer starts here). */
@@ -32,7 +36,7 @@ export function openProblem(id: string): State {
   const same = prev.currentProblem === id;
   const state: State = {
     currentProblem: id,
-    codePath: path.relative(GYM_DIR, P.workspace(id)),
+    codePath: path.relative(GYM_DIR, P.workspace(id, codeLang(id))),
     openedAt,
     lastRun: same ? prev.lastRun : null,
     lastSubmission: same ? prev.lastSubmission : null,
@@ -50,22 +54,22 @@ export interface RunOutput extends JudgeResult {
 
 const nothingRun = (): JudgeResult => ({ verdict: 'AC', compiled: true, diagnostics: [], compileOutput: '', compileMs: 0, tests: [], passed: 0, total: 0, firstFail: null, maxTimeMs: 0 });
 
-export function runSamples(id: string, code: string, customInput?: string): Promise<RunOutput> {
+export function runSamples(id: string, code: string, customInput?: string, lang: Lang = 'cpp'): Promise<RunOutput> {
   return enqueue(async () => {
-    saveCode(id, code);
+    saveCode(id, code, lang);
     const meta = loadMeta(id);
     const lc = meta.checker === 'leetcode';
     const why = lc ? unsupported(meta) : null;
     if (why) return { ...nothingRun(), inputs: {}, notice: notBuilt(why) };
     const program = lc ? lcProgram(meta, code) : code; // a LeetCode class Solution gets a generated main()
     const samples = listTests(id).filter((x) => x.sample);
-    const res: RunOutput = { ...(await judgeTests(meta, program, samples)), inputs: {} };
+    const res: RunOutput = { ...(await judgeTests(meta, program, samples, lang)), inputs: {} };
     if (lc) res.compileOutput = lcCompileText(res.compileOutput);
     for (const t of samples) {
       res.inputs[t.name] = { input: fs.readFileSync(t.inFile, 'utf8'), expected: fs.readFileSync(t.outFile, 'utf8') };
     }
     if (res.compiled && customInput && customInput.trim()) {
-      const r = await runOneTest(compile(program).bin, customInput, null, meta, 'custom', false);
+      const r = await runOneTest(compile(program, 'release', lang).bin, customInput, null, meta, 'custom', false);
       res.custom = { ...r, input: customInput };
       if (lc) {
         try {
@@ -129,13 +133,13 @@ async function judgeLeetCode(meta: ReturnType<typeof loadMeta>, code: string): P
   };
 }
 
-export function submit(id: string, code: string): Promise<{ submission: Submission; result: JudgeResult & { inputs?: RunOutput['inputs']; lc?: LcVerdict } }> {
+export function submit(id: string, code: string, lang: Lang = 'cpp'): Promise<{ submission: Submission; result: JudgeResult & { inputs?: RunOutput['inputs']; lc?: LcVerdict } }> {
   return enqueue(async () => {
-    saveCode(id, code);
+    saveCode(id, code, lang);
     const meta = loadMeta(id);
-    const result: Awaited<ReturnType<typeof judgeLeetCode>> = meta.checker === 'leetcode' ? await judgeLeetCode(meta, code) : await judge(id, code, 'all');
+    const result: Awaited<ReturnType<typeof judgeLeetCode>> = meta.checker === 'leetcode' ? await judgeLeetCode(meta, code) : await judge(id, code, 'all', lang);
     const n = Math.max(0, ...loadSubmissions().map((s) => s.n)) + 1;
-    const codeFile = P.data('submissions', id, `${n}.cpp`);
+    const codeFile = P.data('submissions', id, `${n}.${lang}`);
     writeFileAtomic(codeFile, code);
     const opened = firstOpened(id);
     const ts = isoLocal();
