@@ -6,8 +6,8 @@ import { api } from '../../api';
 import type { Boot } from '../../App';
 import { usePane } from '../../shell/layout';
 import { ViewHeader } from '../../shell/ViewHeader';
-import { BlockError, Button, Chip, EmptyState, IconButton, Keys, LcMark, Level, Skeleton, toast, topicName } from '../../ui';
-import { ArrowRight, Clock, Dumbbell, FileCode, ListChecks, PanelLeftOpen, Play, Send } from '../../ui/icons';
+import { BlockError, Button, Chip, EmptyState, IconButton, Keys, LcMark, Level, Menu, Skeleton, toast, topicName } from '../../ui';
+import { ArrowRight, Check, Clock, Dumbbell, FileCode, ListChecks, PanelLeftOpen, Play, Send } from '../../ui/icons';
 import { Divider } from '../../util';
 import { Console, type ConsoleTab, type Result, type Reveal } from './Console';
 import { Editor, type EditorHandle } from './Editor';
@@ -272,12 +272,12 @@ export function Practice({ boot, problemId, visible, dataVersion, onOpened, onCh
           <div className="editor-bar">
             <FileCode aria-hidden="true" />
             {/* LeetCode problems are judged by a generated C++ main(): C++ only there */}
-            <select className="lang-pick" aria-label="Language" value={p.lang} disabled={!!meta.source || !!busy}
-              data-tip={meta.source ? 'LeetCode problems run in C++ only' : 'C++ and Java each keep their own file'}
-              onChange={(e) => switchLang(e.target.value as Lang)}>
-              <option value="cpp">main.cpp</option>
-              <option value="java">Main.java</option>
-            </select>
+            {meta.source ? <b>main.cpp</b> : (
+              <Menu label={p.lang === 'java' ? 'Main.java' : 'main.cpp'} variant="ghost" size="sm" tip="Language: C++ and Java each keep their own file" items={[
+                { label: 'C++', icon: p.lang === 'cpp' ? Check : undefined, note: 'main.cpp', disabled: !!busy, onSelect: () => p.lang !== 'cpp' && switchLang('cpp') },
+                { label: 'Java', icon: p.lang === 'java' ? Check : undefined, note: 'Main.java', disabled: !!busy, onSelect: () => p.lang !== 'java' && switchLang('java') },
+              ]} />
+            )}
             <span className={`saved is-${saved}`} role="status" data-tip={saved === 'error' ? 'Saving failed: it retries on the next change' : 'Saved as you type'}>
               <i className={`dot ${saved === 'saved' ? 'dot-ok' : saved === 'dirty' ? 'dot-dirty' : 'dot-off'}`} />
               {saved === 'saved' ? 'Saved' : saved === 'dirty' ? 'Unsaved' : 'Not saved'}
