@@ -127,6 +127,51 @@ test('compiler messages keep his line numbers', () => {
   assert.equal(c.diagnostics.find((d) => d.severity === 'error')?.line, 4);
 });
 
+async function judgeJava(m: Meta, code: string, input: string, expected: string) {
+  const c = compile(lcProgram(m, code, 'java'), 'release', 'java');
+  assert.ok(c.ok, c.stderr);
+  assert.equal(c.diagnostics.length, 0, c.stderr); // the generated parts compile with no warning under -Xlint:all
+  return runOneTest(c.bin, input, expected, m, 'sample-1', true);
+}
+
+test('Java: scalars, arrays, nested lists, char[][], double, void output; his prints apart', async () => {
+  const pow = meta(fn('isPowerOfFour', [['n', 'integer']], 'boolean'));
+  const powCode = 'class Solution {\n    public boolean isPowerOfFour(int n) {\n        System.out.println("n=" + n);\n        return n > 0 && (n & (n - 1)) == 0 && (n & 0x55555555) != 0;\n    }\n}';
+  const r = await judgeJava(pow, powCode, '16\n', 'true\n');
+  assert.equal(r.status, 'pass');
+  assert.match(r.prints ?? '', /^n=16\n/);
+  assert.equal((await judgeJava(pow, powCode, '8\n', 'false\n')).status, 'pass');
+
+  const add = meta(fn('addBinary', [['a', 'string'], ['b', 'string']], 'string'));
+  const addCode = 'class Solution {\n    public String addBinary(String a, String b) {\n        return new BigInteger(a, 2).add(new BigInteger(b, 2)).toString(2);\n    }\n}';
+  assert.equal((await judgeJava(add, addCode, '"1010"\n"1011"\n', '"10101"\n')).status, 'pass');
+
+  const groups = meta(fn('g', [['words', 'string[]'], ['k', 'long']], 'list<list<string>>'), true);
+  const groupsCode = 'class Solution {\n    public List<List<String>> g(String[] words, long k) {\n        List<List<String>> out = new ArrayList<>();\n        for (String w : words) out.add(List.of(w, String.valueOf(k)));\n        return out;\n    }\n}';
+  const gr = await judgeJava(groups, groupsCode, '["a","b\\"c"]\n5000000000\n', '[["a","5000000000"],["b\\"c","5000000000"]]\n');
+  assert.equal(gr.status, 'pass', gr.got);
+
+  const grid = meta(fn('f', [['g', 'character[][]'], ['x', 'double'], ['ok', 'boolean']], 'double'));
+  const gridCode = 'class Solution {\n    public double f(char[][] g, double x, boolean ok) {\n        return ok ? g.length * x + g[0].length : -1;\n    }\n}';
+  const gd = await judgeJava(grid, gridCode, '[["1","0"],["0","1"]]\n0.5\ntrue\n', '3.00000\n');
+  assert.equal(gd.got, '3.00000\n');
+
+  const move = meta(fn('moveZeroes', [['nums', 'integer[]']], 'void', 0));
+  const moveCode = 'class Solution {\n    public void moveZeroes(int[] nums) {\n        int k = 0;\n        for (int x : nums) if (x != 0) nums[k++] = x;\n        while (k < nums.length) nums[k++] = 0;\n    }\n}';
+  assert.equal((await judgeJava(move, moveCode, '[0,1,0,3,12]\n', '[1,3,12,0,0]\n')).got, '[1,3,12,0,0]\n');
+});
+
+test('Java: his line numbers in compiler messages, a bad input line reported plainly', async () => {
+  const m = meta(fn('isPowerOfFour', [['n', 'integer']], 'boolean'));
+  const c = compile(lcProgram(m, 'class Solution {\n    public boolean isPowerOfFour(int n) {\n        return n == 1 + ;\n    }\n}', 'java'), 'release', 'java');
+  assert.equal(c.ok, false);
+  assert.equal(c.diagnostics.find((d) => d.severity === 'error')?.line, 3);
+  const r = await judgeJava(m, 'class Solution {\n    public boolean isPowerOfFour(int n) { return n == 1; }\n}', '"x"\n', 'true\n');
+  assert.equal(r.status, 're');
+  assert.match(r.prints ?? '', /gym: expected a number/);
+  assert.equal(lcWrap('class Solution {}', 'java'), 'class Solution {}'); // sent to LeetCode as he wrote it
+});
+
 test('wrapper sent to LeetCode: prints off, if/else pairing, std::cout, endl, loops; nothing extra printed', async () => {
   const m = meta(fn('f', [['a', 'integer']], 'integer'));
   const code = [

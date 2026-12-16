@@ -271,7 +271,8 @@ const commands: Record<string, (argv: string[]) => Promise<void> | void> = {
     const input = flags.input === '-' ? fs.readFileSync(0, 'utf8') : fs.readFileSync(path.resolve(flags.input), 'utf8');
     if (meta.checker !== 'leetcode') return runAndPrint(readCode(meta.id), input, 'his code does not compile', meta, codeLang(meta.id));
     // a LeetCode class Solution: the app's generated main() runs it; his prints and the answer are shown apart
-    const c = compile(lcProgram(meta, readCode(meta.id)));
+    const lang = codeLang(meta.id);
+    const c = compile(lcProgram(meta, readCode(meta.id, lang), lang), 'release', lang);
     if (!c.ok) {
       console.error(lcCompileText(c.stderr));
       throw new Error('his code does not compile');

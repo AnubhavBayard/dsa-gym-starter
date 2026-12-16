@@ -254,7 +254,7 @@ The phone app shows the same card: on Android, Install opens the new `.apk`; on 
 ## C++ or Java
 
 Choose the language beside the file name in the editor: `main.cpp` or `Main.java`. Run, Submit and the hidden tests work
-the same for both. In Java, your code must declare `public class Main`. LeetCode problems run in C++ only.
+the same for both. In Java, your code must declare `public class Main`; on a LeetCode problem it is LeetCode's `class Solution`, in either language.
 
 **Debug** stops at your breakpoints and shows your variables, with gdb for C++ and jdb (part of the JDK) for Java. It works
 on Linux and on Windows through WSL, not on a Mac.

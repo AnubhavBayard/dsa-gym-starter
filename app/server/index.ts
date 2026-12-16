@@ -311,10 +311,10 @@ const routes: [string, RegExp, Handler][] = [
     const why = lc ? unsupported(meta) : null;
     if (why) throw new HttpError(400, notBuilt(why));
     saveCode(m[1], code, lang);
-    const c = compile(lc ? lcProgram(meta, code) : code, 'debug', lang);
+    const c = compile(lc ? lcProgram(meta, code, lang) : code, 'debug', lang);
     if (!c.ok) return { compiled: false, diagnostics: c.diagnostics, compileOutput: lc ? lcCompileText(c.stderr) : c.stderr };
     const input = typeof body.input === 'string' ? body.input.slice(0, 1024 * 1024) : '';
-    return { compiled: true, diagnostics: c.diagnostics, state: await debugStart(c.bin, input, debugLines(body.breakpoints)) };
+    return { compiled: true, diagnostics: c.diagnostics, state: await debugStart(c.bin, input, debugLines(body.breakpoints), lc ? 'Solution' : 'Main') };
   }],
   ['POST', /^\/api\/debug\/step$/, async (_m, body) => {
     if (!['continue', 'next', 'step', 'finish'].includes(body.action)) throw new HttpError(400, 'action must be continue, next, step or finish');

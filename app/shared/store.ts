@@ -48,6 +48,7 @@ export interface LcFn { name: string; params: { name: string; type: string }[]; 
 export interface Source {
   platform: 'leetcode'; num: string; slug: string; difficulty: string; url: string;
   questionId?: string; fn?: LcFn; anyOrder?: boolean; // absent on problems imported before Run on this laptop existed
+  javaStarter?: string; // LeetCode's Java class Solution, the editor's Java code until he saves his own
 }
 
 export interface Submission {
@@ -362,6 +363,13 @@ export function readCode(id: string, lang: Lang = codeLang(id)): string {
   try {
     return fs.readFileSync(P.workspace(id, lang), 'utf8');
   } catch {
-    return lang === 'java' ? JAVA_STARTER_CODE : STARTER_CODE;
+    if (lang === 'cpp') return STARTER_CODE;
+    let starter: string | undefined;
+    try {
+      starter = loadMeta(id).source?.javaStarter;
+    } catch {
+      /* no problem by that id: the plain starter */
+    }
+    return starter ?? JAVA_STARTER_CODE;
   }
 }

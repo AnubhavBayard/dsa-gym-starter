@@ -7,7 +7,7 @@ import path from 'node:path';
 import { promisify } from 'node:util';
 import { type Contest, endsAt, liveContest, loadContests } from './contests';
 import { SiteError, getJson, why } from './outside';
-import { APP_DIR, LcFn, Meta, P, PROBLEM_ID, Source, allTopics, isoLocal, listProblems, loadConfig, loadTaxonomy, writeFileAtomic, writeJson } from './store';
+import { APP_DIR, Lang, LcFn, Meta, P, PROBLEM_ID, Source, allTopics, isoLocal, listProblems, loadConfig, loadTaxonomy, writeFileAtomic, writeJson } from './store';
 
 export class LcError extends Error {}
 const fail = (msg: string): never => {
@@ -24,6 +24,19 @@ export function cppType(t: string): string | null {
   const m = /^(.+)\[\]$/.exec(t) ?? /^list<(.+)>$/.exec(t);
   const inner = m && cppType(m[1]);
   return inner ? `vector<${inner}>` : null;
+}
+
+const JSCALAR: Record<string, string> = { integer: 'int', long: 'long', double: 'double', boolean: 'boolean', string: 'String', character: 'char' };
+const BOXED: Record<string, string> = { int: 'Integer', long: 'Long', double: 'Double', boolean: 'Boolean', char: 'Character' };
+
+/** LeetCode's type name -> Java type, or null: the same types as cppType. */
+export function javaType(t: string): string | null {
+  if (JSCALAR[t]) return JSCALAR[t];
+  const arr = /^(.+)\[\]$/.exec(t);
+  if (arr) return javaType(arr[1]) && `${javaType(arr[1])}[]`;
+  const list = /^list<(.+)>$/.exec(t);
+  const inner = list && javaType(list[1]);
+  return inner ? `List<${BOXED[inner] ?? inner}>` : null;
 }
 
 /** Why Run on this laptop cannot judge this problem (the LeetCode types it lacks), or null when it can. */
@@ -99,11 +112,139 @@ vector<string> lines() {
 }
 `;
 
+// The same reader and printer in Java: a value is parsed to BigDecimal, Boolean, String or List, then converted to the
+// parameter's type by LeetCode's type name; the answer is printed in LeetCode's format, doubles with 5 decimals.
+const JAVA_LIB = String.raw`final class GymLc {
+  private final String s;
+  private int i;
+  private GymLc(String s) { this.s = s; }
+  static Object read(String line, String type) { GymLc r = new GymLc(line); Object v = r.value(); return r.conv(v, type); }
+  private RuntimeException bad(String what) { System.err.println("gym: expected " + what + " at character " + (i + 1) + " of the input line: " + s); System.exit(3); return new IllegalStateException(); }
+  private void ws() { while (i < s.length() && Character.isWhitespace(s.charAt(i))) i++; }
+  private boolean lit(String w) { ws(); if (s.startsWith(w, i)) { i += w.length(); return true; } return false; }
+  private Object value() {
+    ws();
+    if (lit("[")) {
+      List<Object> out = new ArrayList<>();
+      if (lit("]")) return out;
+      do out.add(value()); while (lit(","));
+      if (!lit("]")) throw bad("]");
+      return out;
+    }
+    if (lit("true")) return Boolean.TRUE;
+    if (lit("false")) return Boolean.FALSE;
+    if (i < s.length() && s.charAt(i) == '"') {
+      StringBuilder b = new StringBuilder();
+      for (i++; i < s.length() && s.charAt(i) != '"'; i++) {
+        char c = s.charAt(i);
+        if (c == '\\' && i + 1 < s.length()) { c = s.charAt(++i); b.append(c == 'n' ? '\n' : c == 't' ? '\t' : c); }
+        else b.append(c);
+      }
+      if (i >= s.length()) throw bad("the closing quote");
+      i++;
+      return b.toString();
+    }
+    int j = i;
+    while (i < s.length() && (Character.isDigit(s.charAt(i)) || "+-.eE".indexOf(s.charAt(i)) >= 0)) i++;
+    if (j == i) throw bad("a number");
+    return new java.math.BigDecimal(s.substring(j, i));
+  }
+  private java.math.BigDecimal num(Object v) { if (v instanceof java.math.BigDecimal d) return d; throw bad("a number"); }
+  private Object conv(Object v, String t) {
+    switch (t) {
+      case "integer": return num(v).intValue();
+      case "long": return num(v).longValue();
+      case "double": return num(v).doubleValue();
+      case "boolean": if (v instanceof Boolean) return v; throw bad("true or false");
+      case "string": if (v instanceof String) return v; throw bad("a string in double quotes");
+      case "character": if (v instanceof String x && x.length() == 1) return x.charAt(0); throw bad("one character");
+      default: break;
+    }
+    if (!(v instanceof List<?> l)) throw bad("[");
+    if (t.endsWith("[]")) {
+      String in = t.substring(0, t.length() - 2);
+      Object a = java.lang.reflect.Array.newInstance(cls(in), l.size());
+      for (int k = 0; k < l.size(); k++) java.lang.reflect.Array.set(a, k, conv(l.get(k), in));
+      return a;
+    }
+    String in = t.substring(5, t.length() - 1);
+    List<Object> out = new ArrayList<>();
+    for (Object x : l) out.add(conv(x, in));
+    return out;
+  }
+  private static Class<?> cls(String t) {
+    switch (t) {
+      case "integer": return int.class;
+      case "long": return long.class;
+      case "double": return double.class;
+      case "boolean": return boolean.class;
+      case "character": return char.class;
+      case "string": return String.class;
+      default: return t.endsWith("[]") ? cls(t.substring(0, t.length() - 2)).arrayType() : List.class;
+    }
+  }
+  private static void put(StringBuilder o, Object x) {
+    if (x == null) o.append("null");
+    else if (x instanceof String str) {
+      o.append('"');
+      for (char c : str.toCharArray()) { if (c == '"' || c == '\\') o.append('\\'); o.append(c); }
+      o.append('"');
+    }
+    else if (x instanceof Character c) put(o, String.valueOf(c));
+    else if (x instanceof Double || x instanceof Float) o.append(String.format(Locale.ROOT, "%.5f", ((Number) x).doubleValue()));
+    else if (x instanceof List<?> l) { o.append('['); for (int k = 0; k < l.size(); k++) { if (k > 0) o.append(','); put(o, l.get(k)); } o.append(']'); }
+    else if (x.getClass().isArray()) {
+      o.append('[');
+      for (int k = 0; k < java.lang.reflect.Array.getLength(x); k++) { if (k > 0) o.append(','); put(o, java.lang.reflect.Array.get(x, k)); }
+      o.append(']');
+    }
+    else o.append(x);
+  }
+  // his prints (System.out, System.err) go anywhere; the answer is the line after the last marker line
+  static void answer(Object x) {
+    StringBuilder o = new StringBuilder("\n\u001eLCANSWER\u001e\n");
+    put(o, x);
+    System.out.print(o.append('\n'));
+    System.out.flush();
+  }
+  static List<String> lines() throws IOException {
+    List<String> out = new ArrayList<>();
+    BufferedReader r = new BufferedReader(new InputStreamReader(System.in));
+    for (String line; (line = r.readLine()) != null; ) if (!line.isBlank()) out.add(line);
+    return out;
+  }
+}
+`;
+
+/** The Java program: his `class Solution` keeps his line numbers (the imports share his first line), then the reader and Main. */
+function lcProgramJava(fn: LcFn, code: string): string {
+  const n = fn.params.length;
+  const names = fn.params.map((p) => p.name).join(', ');
+  const call = `gymS.${fn.name}(${fn.params.map((_, i) => `gymP${i}`).join(', ')})`;
+  const main = [
+    'public class Main {',
+    '  @SuppressWarnings("unchecked")',
+    '  public static void main(String[] gymArgs) throws Exception {',
+    '    List<String> gymIn = GymLc.lines();',
+    `    if (gymIn.size() < ${n}) { System.err.println("gym: the input needs ${n} line${n === 1 ? '' : 's'}, one per parameter (${names}); it has " + gymIn.size()); System.exit(3); }`,
+    ...fn.params.map((p, i) => `    ${javaType(p.type)} gymP${i} = (${javaType(p.type)}) GymLc.read(gymIn.get(${i}), "${p.type}");`),
+    '    Solution gymS = new Solution();',
+    fn.return.type === 'void' ? `    ${call};` : `    ${javaType(fn.return.type)} gymR = ${call};`,
+    `    GymLc.answer(${fn.return.type === 'void' ? `gymP${fn.output!.paramindex}` : 'gymR'});`,
+    '  }',
+    '}',
+  ];
+  // LeetCode's Java has these imported already, so his code may use List or BigInteger without an import
+  const imports = 'import java.util.*; import java.util.function.*; import java.util.stream.*; import java.io.*; import java.math.*; ';
+  return [imports + code, JAVA_LIB, ...main, ''].join('\n');
+}
+
 /** His code (a LeetCode `class Solution`) plus a generated main() that runs it on one LeetCode-format input. */
-export function lcProgram(meta: Pick<Meta, 'source'>, code: string): string {
+export function lcProgram(meta: Pick<Meta, 'source'>, code: string, lang: Lang = 'cpp'): string {
   const why = unsupported(meta);
   if (why) fail(notBuilt(why));
   const fn = meta.source!.fn!;
+  if (lang === 'java') return lcProgramJava(fn, code);
   const n = fn.params.length;
   const names = fn.params.map((p) => p.name).join(', ');
   const main = [
@@ -142,7 +283,8 @@ export function splitAnswer(stdout: string, stderr: string): { answer: string | 
  * `if (true) {} else std::cout` keeps if/else pairing (`if (a) cout << x; else y;`). The headers come first so the
  * macros never touch their declarations; #undef at the end because LeetCode appends its own main() after his code.
  */
-export function lcWrap(code: string): string {
+export function lcWrap(code: string, lang: Lang = 'cpp'): string {
+  if (lang === 'java') return code; // shortcut: his System.out prints go to LeetCode as they are; switch them off if they slow a Submit
   return [
     '#include <bits/stdc++.h>', 'using namespace std;',
     '#define cout if (true) {} else std::cout', '#define cerr if (true) {} else std::cerr', '#define printf(...) ((void)0)',
@@ -232,6 +374,7 @@ export function writeLeetCodeProblem(q: LcQuestion, opts: { why?: string; topic?
   if (q.isPaidOnly) fail(`LeetCode ${q.questionFrontendId} "${q.title}" is a premium problem: the gym imports free problems only`);
   const snippet = q.codeSnippets?.find((c) => c.langSlug === 'cpp')?.code;
   if (!q.content || !snippet) fail(`LeetCode ${q.questionFrontendId} has no C++ version`);
+  const javaSnippet = q.codeSnippets?.find((c) => c.langSlug === 'java')?.code;
   const fn = JSON.parse(q.metaData) as LcFn;
   const s = shapeStatement(q.content!);
   const n = Math.min(s.outputs.length, q.exampleTestcaseList.length);
@@ -256,6 +399,7 @@ export function writeLeetCodeProblem(q: LcQuestion, opts: { why?: string; topic?
   const source: Source = {
     platform: 'leetcode', num: q.questionFrontendId, slug: q.titleSlug, difficulty: q.difficulty,
     url: `https://leetcode.com/problems/${q.titleSlug}/`, questionId: q.questionId, fn, anyOrder: s.anyOrder,
+    ...(javaSnippet ? { javaStarter: javaSnippet + '\n' } : {}),
   };
   const meta: Meta = {
     id, title: q.title, topics, level: LEVEL[q.difficulty] ?? 3,
@@ -392,7 +536,7 @@ export async function liveContestOf(slug: string, now = Date.now(), contests: Co
 }
 
 /** Sends `path` with his login, then polls LeetCode's check endpoint until the verdict is in. */
-async function judgeOnLeetCode(source: Source, endpoint: 'interpret_solution' | 'submit', body: Record<string, unknown>) {
+async function judgeOnLeetCode(source: Source, endpoint: 'interpret_solution' | 'submit', lang: Lang, body: Record<string, unknown>) {
   if (!source.questionId) fail('This problem was imported before LeetCode Run existed: run `gym add-leetcode ' + source.slug + '` again.');
   const contest = await liveContestOf(source.slug);
   if (contest) fail(`${contest} is live and this may be one of its problems: the gym sends no code to LeetCode for it until the contest ends. Submit it on leetcode.com yourself.`);
@@ -401,7 +545,7 @@ async function judgeOnLeetCode(source: Source, endpoint: 'interpret_solution' | 
     cookie: `LEETCODE_SESSION=${c.LEETCODE_SESSION}; csrftoken=${c.csrftoken}`, 'x-csrftoken': c.csrftoken,
     referer: `https://leetcode.com/problems/${source.slug}/`, origin: 'https://leetcode.com',
   };
-  const start = await http('POST', `https://leetcode.com/problems/${source.slug}/${endpoint}/`, h, { lang: 'cpp', question_id: source.questionId, ...body });
+  const start = await http('POST', `https://leetcode.com/problems/${source.slug}/${endpoint}/`, h, { lang, question_id: source.questionId, ...body });
   const id = start?.interpret_id ?? start?.submission_id;
   if (!id) fail(`LeetCode: it did not take the code${start?.error ? ` ("${String(start.error).slice(0, 200)}")` : ''}\nTry again in a minute.`);
   const r = await waitForVerdict(() => ask('GET', `https://leetcode.com/submissions/detail/${id}/check/`, h));
@@ -426,8 +570,8 @@ export async function waitForVerdict(check: () => Promise<any>, pause = 1000): P
 }
 
 /** LeetCode's Run on one custom input: its own expected answer, and what his code printed there. */
-export async function lcRun(source: Source, code: string, input: string) {
-  const r = await judgeOnLeetCode(source, 'interpret_solution', { typed_code: lcWrap(code), data_input: input.trim() });
+export async function lcRun(source: Source, code: string, input: string, lang: Lang = 'cpp') {
+  const r = await judgeOnLeetCode(source, 'interpret_solution', lang, { typed_code: lcWrap(code, lang), data_input: input.trim() });
   return {
     expected: (r.expected_code_answer ?? []).filter((x: string) => x !== '').join('\n'),
     got: (r.code_answer ?? []).filter((x: string) => x !== '').join('\n'),
@@ -445,11 +589,11 @@ export interface LcVerdict {
 }
 
 /** LeetCode's Submit. Status codes from its check endpoint: 10 AC, 11 WA, 12 MLE, 13 OLE, 14 TLE, 15 RE, 20 CE. */
-export async function lcSubmit(source: Source, code: string): Promise<LcVerdict> {
+export async function lcSubmit(source: Source, code: string, lang: Lang = 'cpp'): Promise<LcVerdict> {
   // his call (2026-12-14): during a contest, code sent from outside LeetCode's editor can be flagged as a violation
   const live = liveContest('leetcode');
   if (live) fail(`Submit to LeetCode is off while "${live.name}" runs (until ${new Date(endsAt(live)).toTimeString().slice(0, 5)}): during a contest, code sent from outside LeetCode's editor can be flagged. Submit after it ends, or on leetcode.com.`);
-  const r = await judgeOnLeetCode(source, 'submit', { typed_code: lcWrap(code) });
+  const r = await judgeOnLeetCode(source, 'submit', lang, { typed_code: lcWrap(code, lang) });
   const map: Record<number, [LcVerdict['verdict'], string?]> = { 10: ['AC'], 11: ['WA'], 12: ['RE', 'memory limit exceeded'], 13: ['RE', 'output limit exceeded'], 14: ['TLE'], 15: ['RE'], 20: ['CE'] };
   const v = map[r.status_code];
   if (!v) fail(`LeetCode: it could not judge the code ("${r.status_msg ?? 'unknown'}")\nTry Submit again.`);

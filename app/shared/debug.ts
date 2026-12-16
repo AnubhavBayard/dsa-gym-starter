@@ -339,7 +339,7 @@ class Jdb extends Session {
   private pausing = false; // Pause sent: the waiting step answers once every thread is suspended
   private suspended = false; // paused by Pause (not by an event): Resume is jdb's `resume`
 
-  constructor(classDir: string, work: string) {
+  constructor(classDir: string, work: string, private bpClass = 'Main') {
     // the JVM waits for the go file, so it connects only once jdb listens; jdb learns of the exit through `exit.txt`
     fs.writeFileSync(path.join(work, 'run.sh'), [
       '( until [ -e go ]; do sleep 0.02; done',
@@ -395,8 +395,8 @@ class Jdb extends Session {
 
   private async setBreakpoints(lines: number[]) {
     const want = new Set(lines);
-    for (const line of this.bps) if (!want.has(line)) { this.bps.delete(line); await this.cmd(`clear Main:${line}`); }
-    for (const line of want) if (!this.bps.has(line)) { this.bps.add(line); await this.cmd(`stop at Main:${line}`); }
+    for (const line of this.bps) if (!want.has(line)) { this.bps.delete(line); await this.cmd(`clear ${this.bpClass}:${line}`); }
+    for (const line of want) if (!this.bps.has(line)) { this.bps.add(line); await this.cmd(`stop at ${this.bpClass}:${line}`); }
   }
 
   async start(lines: number[]) {
@@ -504,13 +504,14 @@ function current(): Session {
 
 /** Start his program under the debugger, with `input` on stdin, stopping at `lines`. `bin`: a binary built with
  *  compile(code, 'debug'), or its Main.class (compile(code, 'debug', 'java')). */
-export async function debugStart(bin: string, input: string, lines: number[]): Promise<DebugState> {
+// bpClass: the class his breakpoint lines are in (a LeetCode problem's are in Solution, its main() is generated)
+export async function debugStart(bin: string, input: string, lines: number[], bpClass = 'Main'): Promise<DebugState> {
   debugStop();
   if (process.platform === 'darwin') throw new Error('The debugger does not work on a Mac yet.'); // no gdb on Apple silicon, no prlimit
   if (!bin.endsWith('.class') && spawnSync('gdb', ['--version']).error) throw new Error('gdb was not found. Install it with: sudo apt install gdb');
   const work = fs.mkdtempSync(path.join(os.tmpdir(), 'gym-debug-'));
   fs.writeFileSync(path.join(work, 'in.txt'), input);
-  const s = (session = bin.endsWith('.class') ? new Jdb(path.dirname(bin), work) : new Gdb(bin, work));
+  const s = (session = bin.endsWith('.class') ? new Jdb(path.dirname(bin), work, bpClass) : new Gdb(bin, work));
   s.busy = true;
   try {
     return await s.start(lines);

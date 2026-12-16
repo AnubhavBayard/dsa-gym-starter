@@ -3,6 +3,8 @@ import assert from 'node:assert/strict';
 import { after, test } from 'node:test';
 import { debugEval, debugFrame, debugPause, debugStart, debugStep, debugStop, parseMi } from '../shared/debug';
 import { compile } from '../shared/judge';
+import { lcProgram } from '../shared/leetcode';
+import type { Meta } from '../shared/store';
 
 after(debugStop);
 
@@ -172,4 +174,15 @@ test('Java: Pause stops an endless loop, Resume goes on', async () => {
   st = await running;
   assert.equal(st.reason, 'pause');
   debugStop();
+});
+
+test('Java LeetCode problem: a breakpoint in his class Solution stops there', async () => {
+  const meta = { source: { fn: { name: 'isPowerOfFour', params: [{ name: 'n', type: 'integer' }], return: { type: 'boolean' } } } } as unknown as Meta;
+  const code = 'class Solution {\n    public boolean isPowerOfFour(int n) {\n        int bits = Integer.bitCount(n);\n        return n > 0 && bits == 1 && (n & 0x55555555) != 0;\n    }\n}';
+  let st = await debugStart(buildJava(lcProgram(meta, code, 'java')), '16\n', [4], 'Solution');
+  assert.equal(st.status, 'paused');
+  assert.deepEqual([st.frames[0].func, st.frames[0].line], ['Solution.isPowerOfFour', 4]);
+  assert.equal(st.vars.find((v) => v.name === 'bits')?.value, '1');
+  st = await debugStep('continue', [4]);
+  assert.equal(st.status, 'exited');
 });
